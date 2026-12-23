@@ -213,6 +213,7 @@ export function isFormValidationError(error: unknown) {
 const bugSortFieldMap: Record<string, string> = {
   assignee: 'assignee',
   createdAt: 'created_at',
+  createdBy: 'created_by',
   id: 'id',
   module: 'module_code',
   severity: 'severity',
@@ -228,6 +229,8 @@ function normalizeFilterText(value: unknown) {
 
 export function buildBugListQuery(query: ManagementListQuery): BugListQuery {
   return {
+    assignee: normalizeFilterText(query.filters.assignee),
+    createdBy: normalizeFilterText(query.filters.createdBy),
     module: normalizeFilterText(query.filters.module),
     page: query.page,
     pageSize: query.pageSize,

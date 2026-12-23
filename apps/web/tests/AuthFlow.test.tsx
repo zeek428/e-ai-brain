@@ -67,7 +67,7 @@ describe('AI Brain auth flow and routes', () => {
     expect(routes).toContain("component: './Help'");
     expect(routes).toContain('layout: false');
     expect(routes).toContain("path: '/welcome'");
-    expect(routes).toContain("name: '团队看板'");
+    expect(routes).toContain("name: '产品看板'");
     expect(routes).toContain("path: '/assistant'");
     expect(routes).toContain("name: 'AI 助手'");
     expect(routes).toContain("component: './Assistant'");
@@ -82,7 +82,7 @@ describe('AI Brain auth flow and routes', () => {
     expect(routes).toContain("path: '/delivery/rd-tasks'");
     expect(routes).toContain("name: '研发任务'");
     expect(routes).toContain("name: '产品资产'");
-    expect(routes).toContain("name: '运营治理'");
+    expect(routes).toContain("name: '运维治理'");
     expect(routes).toContain("name: '系统管理'");
     expect(routes).toContain("name: '产品管理'");
     expect(routes).toContain("name: '需求管理'");
@@ -204,7 +204,7 @@ describe('AI Brain auth flow and routes', () => {
             data: {
               display_name: 'AI Brain Admin',
               id: 'user_admin',
-              menu_tree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+              menu_tree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
               roles: ['admin'],
               username: TEST_LOGIN_USERNAME,
             },
@@ -409,7 +409,7 @@ describe('AI Brain auth flow and routes', () => {
           data: {
             display_name: '钉钉张三',
             id: 'user_dingtalk',
-            menu_tree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+            menu_tree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
             roles: ['viewer'],
             username: 'zhangsan@example.com',
           },
@@ -455,7 +455,7 @@ describe('AI Brain auth flow and routes', () => {
           data: {
             display_name: '真实用户',
             id: 'user_real',
-            menu_tree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+            menu_tree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
             roles: ['product_owner', 'rd_owner'],
             username: 'real@example.com',
           },
@@ -472,7 +472,7 @@ describe('AI Brain auth flow and routes', () => {
       currentUser: {
         id: 'user_real',
         isAuthenticated: true,
-        menuTree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+        menuTree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
         name: '真实用户',
         role: 'product_owner, rd_owner',
         username: 'real@example.com',
@@ -708,7 +708,7 @@ describe('AI Brain auth flow and routes', () => {
         currentUser: {
           id: 'user_viewer',
           isAuthenticated: true,
-          menuTree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+          menuTree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
           name: '查看者',
           role: 'viewer',
           username: 'viewer@example.com',
@@ -717,12 +717,12 @@ describe('AI Brain auth flow and routes', () => {
     });
     const menuDataRender = menuConfig.menuDataRender as (routes: Array<Record<string, unknown>>) => Array<Record<string, unknown>>;
     const filteredMenu = menuDataRender([
-      { name: '团队看板', path: '/welcome' },
+      { name: '产品看板', path: '/welcome' },
       { name: 'AI 助手', path: '/assistant' },
       { name: '草案任务台', path: '/assistant/drafts' },
     ]);
 
-    expect(filteredMenu.map((item) => item.name)).toEqual(['团队看板']);
+    expect(filteredMenu.map((item) => item.name)).toEqual(['产品看板']);
   });
 
   it('hides the left menu for authenticated users without granted menus', () => {
@@ -739,7 +739,7 @@ describe('AI Brain auth flow and routes', () => {
     const menuDataRender = menuConfig.menuDataRender as (routes: Array<Record<string, unknown>>) => Array<Record<string, unknown>>;
     const filteredMenu = menuDataRender([
       {
-        name: '团队看板',
+        name: '产品看板',
         path: '/welcome',
       },
       {
@@ -804,7 +804,7 @@ describe('AI Brain auth flow and routes', () => {
             data: {
               display_name: '查看者',
               id: 'user_viewer',
-              menu_tree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+              menu_tree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
               roles: ['viewer'],
               username: 'viewer@example.com',
             },

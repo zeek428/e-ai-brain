@@ -542,7 +542,7 @@ describe('SystemHealthPage', () => {
               role_codes: ['viewer'],
               scopes: [{ access_level: 'read', scope_id: 'product_ai_brain', scope_type: 'product' }],
             },
-            menu_tree: [{ code: 'dashboard', name: '团队看板', path: '/welcome' }],
+            menu_tree: [{ code: 'dashboard', name: '产品看板', path: '/welcome' }],
             scope_summary: '产品范围 1 个',
             summary: {
               blocked_menu_count: 1,
@@ -557,7 +557,7 @@ describe('SystemHealthPage', () => {
               username: 'viewer@example.com',
             },
             visible_menu_codes: ['dashboard'],
-            visible_menus: [{ code: 'dashboard', name: '团队看板', path: '/welcome' }],
+            visible_menus: [{ code: 'dashboard', name: '产品看板', path: '/welcome' }],
           },
         });
       }

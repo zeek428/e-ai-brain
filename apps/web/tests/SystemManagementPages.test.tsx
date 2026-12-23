@@ -165,7 +165,7 @@ describe('system management pages', () => {
                 {
                   code: 'workspace.dashboard',
                   menu_type: 'page',
-                  name: '团队看板',
+                  name: '产品看板',
                   path: '/welcome',
                   required_permissions: ['workspace.read'],
                 },
@@ -201,7 +201,7 @@ describe('system management pages', () => {
                 {
                   code: 'workspace.dashboard',
                   menu_type: 'page',
-                  name: '团队看板',
+                  name: '产品看板',
                   path: '/welcome',
                   required_permissions: ['workspace.read'],
                 },
@@ -355,7 +355,7 @@ describe('system management pages', () => {
                   code: 'workspace.dashboard',
                   message: '缺少权限点：workspace.read',
                   missing_permission_codes: ['workspace.read'],
-                  name: '团队看板',
+                  name: '产品看板',
                   path: '/welcome',
                   reason: 'missing_permissions',
                   required_permission_codes: ['workspace.read'],
@@ -428,18 +428,13 @@ describe('system management pages', () => {
     render(<RolesPage />);
 
     expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('系统管理');
-    expect(await screen.findByText('权限审计矩阵')).toBeInTheDocument();
-    expect(screen.getByText('用户权限诊断')).toBeInTheDocument();
-    expect(screen.getByText('角色权限与范围预览')).toBeInTheDocument();
-    expect(screen.getByText('全局范围 1')).toBeInTheDocument();
-    expect(screen.getByText('产品范围 1')).toBeInTheDocument();
-    expect(screen.getByText('未配置范围 0')).toBeInTheDocument();
-    expect(screen.getByText('高风险权限：system.roles.manage')).toBeInTheDocument();
-    expect(screen.getByText('菜单权限缺口：workspace.read')).toBeInTheDocument();
-    expect(screen.getByText('1 个菜单权限缺口')).toBeInTheDocument();
-    expect(screen.getByText('1 个高风险角色')).toBeInTheDocument();
-    expect(screen.getByText('已授权菜单缺少对应权限点')).toBeInTheDocument();
-    expect(await screen.findByText('角色定义')).toBeInTheDocument();
+    // Multi-tab layout: first tab is role definitions, second preview, third diagnostics.
+    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
+    expect(tabs).toEqual(['角色定义', '角色权限与范围预览', '用户权限诊断']);
+    expect(screen.getByRole('tab', { name: '角色定义' })).toHaveAttribute('aria-selected', 'true');
+
+    expect(await screen.findByText('职责与范围')).toBeInTheDocument();
+    expect(screen.getAllByText('角色定义').length).toBeGreaterThan(0);
     expect(screen.getAllByText('系统管理员').length).toBeGreaterThan(0);
     expect(screen.getAllByText('admin').length).toBeGreaterThan(0);
     expect(screen.getAllByText('查看者').length).toBeGreaterThan(0);
@@ -450,8 +445,9 @@ describe('system management pages', () => {
     expect(screen.getAllByText('3 个入口').length).toBeGreaterThan(0);
     expect(screen.getAllByText('3 个权限点').length).toBeGreaterThan(0);
     expect(screen.getAllByText('1 个权限点').length).toBeGreaterThan(0);
-    expect(screen.getByText('职责与范围')).toBeInTheDocument();
     expect(screen.queryByText('负责用户、角色、模型网关、审计与系统级配置管理。')).not.toBeInTheDocument();
+    expect(screen.queryByText('权限审计矩阵')).not.toBeInTheDocument();
+    expect(screen.queryByText('运行诊断')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新增角色' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '编辑' }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: '复制' }).length).toBeGreaterThan(0);
@@ -460,6 +456,24 @@ describe('system management pages', () => {
     expect(screen.queryByRole('button', { name: '菜单' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '范围' }).length).toBeGreaterThan(0);
 
+    // Second tab: role permission & scope preview plus the audit matrix.
+    fireEvent.click(screen.getByRole('tab', { name: '角色权限与范围预览' }));
+    expect(await screen.findByText('权限审计矩阵')).toBeInTheDocument();
+    expect(screen.getAllByText('角色权限与范围预览').length).toBeGreaterThan(1);
+    expect(screen.getByText('全局范围 1')).toBeInTheDocument();
+    expect(screen.getByText('产品范围 1')).toBeInTheDocument();
+    expect(screen.getByText('未配置范围 0')).toBeInTheDocument();
+    expect(screen.getByText('高风险权限：system.roles.manage')).toBeInTheDocument();
+    expect(screen.getByText('菜单权限缺口：workspace.read')).toBeInTheDocument();
+    expect(screen.getByText('1 个菜单权限缺口')).toBeInTheDocument();
+    expect(screen.getByText('1 个高风险角色')).toBeInTheDocument();
+    expect(screen.getByText('已授权菜单缺少对应权限点')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '新增角色' })).not.toBeInTheDocument();
+
+    // Third tab: user permission diagnostics.
+    fireEvent.click(screen.getByRole('tab', { name: '用户权限诊断' }));
+    expect(await screen.findByLabelText('诊断用户 ID')).toBeInTheDocument();
+    expect(screen.getAllByText('用户权限诊断').length).toBeGreaterThan(1);
     fireEvent.change(screen.getByLabelText('诊断用户 ID'), { target: { value: 'user_viewer' } });
     fireEvent.click(screen.getByRole('button', { name: '运行诊断' }));
 
@@ -467,7 +481,9 @@ describe('system management pages', () => {
     expect(screen.getAllByText('缺少权限点：workspace.read').length).toBeGreaterThan(0);
     expect(screen.getByText('角色：viewer')).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole('button', { name: '角色配置' })[0]);
+    // Back to definitions for row actions.
+    fireEvent.click(screen.getByRole('tab', { name: '角色定义' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: '角色配置' }))[0]);
 
     expect(await screen.findByRole('dialog', { name: '角色配置 · 系统管理员' })).toBeInTheDocument();
     expect(screen.getByLabelText('角色管理')).toBeChecked();
@@ -481,7 +497,7 @@ describe('system management pages', () => {
     ).toBe(true);
     expect(
       screen
-        .getAllByLabelText(/团队看板/)
+        .getAllByLabelText(/产品看板/)
         .every((item) => item instanceof HTMLInputElement && !item.checked),
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -644,5 +660,205 @@ describe('system management pages', () => {
       sort_order: 65,
       status: 'active',
     });
+  });
+
+  it('deletes an unassigned custom role from the role management page', async () => {
+    const deleteCalls: Array<[string, string]> = [];
+    const customRole = {
+      id: 'role_custom_temp',
+      code: 'temp_operator',
+      description: '临时自定义角色',
+      is_assignable: true,
+      is_system: false,
+      menu_codes: [],
+      name: '临时角色',
+      permission_codes: ['workspace.read'],
+      scopes: [],
+      sort_order: 90,
+      status: 'active',
+    };
+    const rolesResponse = {
+      data: {
+        items: [...roleCatalogEnvelope.data.items, customRole],
+        page: 1,
+        page_size: 10,
+        total: 3,
+      },
+    };
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      if (path === '/api/system/permissions' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            data: { items: [{ code: 'system.roles.manage', name: '角色管理', status: 'active' }] },
+          }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (path === '/api/system/menus' && method === 'GET') {
+        return new Response(
+          JSON.stringify({ data: { items: [{ code: 'system', menu_type: 'group', name: '系统管理', path: '/system' }] } }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (path === '/api/system/permissions/matrix' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              menus: [],
+              permissions: [{ code: 'system.roles.manage', name: '角色管理', risk_level: 'high', status: 'active' }],
+              roles: rolesResponse.data.items,
+              rows: [],
+              summary: {
+                active_role_count: 3,
+                menu_count: 0,
+                permission_count: 1,
+                role_count: 3,
+                roles_with_high_risk_permissions: 1,
+                roles_with_menu_permission_gaps: 0,
+                scope_grant_count: 0,
+              },
+            },
+          }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (method === 'DELETE' && path.startsWith('/api/system/roles/')) {
+        deleteCalls.push([path, method]);
+        rolesResponse.data.items = rolesResponse.data.items.filter((item) => item.id !== customRole.id);
+        rolesResponse.data.total = rolesResponse.data.items.length;
+        return new Response(
+          JSON.stringify({ data: { deleted: true, id: customRole.id } }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (path.startsWith('/api/system/roles?') && method === 'GET') {
+        return new Response(JSON.stringify(rolesResponse), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        });
+      }
+      if (path === '/api/system/roles' && method === 'GET') {
+        return new Response(JSON.stringify({ data: rolesResponse.data }), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        });
+      }
+      return Promise.reject(new Error(`Unexpected fetch call: ${path} ${method}`));
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<RolesPage />);
+
+    const customRow = (await screen.findByText('临时角色')).closest('tr');
+    expect(customRow).not.toBeNull();
+    expect(within(customRow as HTMLElement).getByRole('button', { name: '删除' })).toBeEnabled();
+    const adminRow = screen.getByText('系统管理员').closest('tr');
+    expect(within(adminRow as HTMLElement).getByRole('button', { name: '删除' })).toBeDisabled();
+
+    fireEvent.click(within(customRow as HTMLElement).getByRole('button', { name: '删除' }));
+    expect(await screen.findByText(/确认删除角色「临时角色」/)).toBeInTheDocument();
+    const confirm = screen.getByText(/确认删除角色「临时角色」/).closest('.ant-popover');
+    expect(confirm).not.toBeNull();
+    fireEvent.click(within(confirm as HTMLElement).getByRole('button', { name: /删\s*除/ }));
+
+    await waitFor(() =>
+      expect(deleteCalls).toContainEqual(['/api/system/roles/role_custom_temp', 'DELETE']),
+    );
+  });
+
+  it('opens the role user assignment page from the role list action column', async () => {
+    const occupiedRole = {
+      active_user_count: 1,
+      id: 'role_occupied_custom',
+      code: 'occupied_custom_role',
+      description: '已被占用的自定义角色',
+      is_assignable: true,
+      is_system: false,
+      menu_codes: [],
+      name: '占用角色',
+      permission_codes: ['workspace.read'],
+      scopes: [],
+      sort_order: 95,
+      status: 'active',
+    };
+    const rolesResponse = {
+      data: {
+        items: [...roleCatalogEnvelope.data.items, occupiedRole],
+        page: 1,
+        page_size: 10,
+        total: 3,
+      },
+    };
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      if (path === '/api/system/permissions' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            data: { items: [{ code: 'system.roles.manage', name: '角色管理', status: 'active' }] },
+          }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (path === '/api/system/menus' && method === 'GET') {
+        return new Response(
+          JSON.stringify({ data: { items: [{ code: 'system', menu_type: 'group', name: '系统管理', path: '/system' }] } }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (path === '/api/system/permissions/matrix' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              menus: [],
+              permissions: [{ code: 'system.roles.manage', name: '角色管理', risk_level: 'high', status: 'active' }],
+              roles: rolesResponse.data.items,
+              rows: [],
+              summary: {
+                active_role_count: 3,
+                menu_count: 0,
+                permission_count: 1,
+                role_count: 3,
+                roles_with_high_risk_permissions: 1,
+                roles_with_menu_permission_gaps: 0,
+                scope_grant_count: 0,
+              },
+            },
+          }),
+          { headers: { 'Content-Type': 'application/json' }, status: 200 },
+        );
+      }
+      if (path.startsWith('/api/system/roles?') && method === 'GET') {
+        return new Response(JSON.stringify(rolesResponse), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        });
+      }
+      if (path === '/api/system/roles' && method === 'GET') {
+        return new Response(JSON.stringify({ data: rolesResponse.data }), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        });
+      }
+      return Promise.reject(new Error(`Unexpected fetch call: ${path} ${method}`));
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<RolesPage />);
+
+    expect(await screen.findByText('占用角色')).toBeInTheDocument();
+    expect(screen.queryByText('占用用户')).not.toBeInTheDocument();
+
+    const occupiedRow = screen.getByText('占用角色').closest('tr');
+    expect(occupiedRow).not.toBeNull();
+    expect(within(occupiedRow as HTMLElement).getByRole('button', { name: '分配用户 (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '分配用户 (1)' })).toBeInTheDocument();
+
+    fireEvent.click(within(occupiedRow as HTMLElement).getByRole('button', { name: '分配用户 (1)' }));
+    expect(window.location.pathname).toBe('/system/roles/role_occupied_custom/users');
   });
 });

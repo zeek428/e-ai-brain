@@ -41,7 +41,7 @@ export const helpGroups: HelpGroup[] = [
         screenshots: [
           {
             alt: '快速开始首页截图',
-            caption: '首次进入后可从团队看板、顶部帮助入口和头像菜单开始熟悉系统。',
+            caption: '首次进入后可从产品看板、顶部帮助入口和头像菜单开始熟悉系统。',
             src: '/help/screenshots/help-getting-started.png',
           },
         ],
@@ -59,7 +59,7 @@ export const helpGroups: HelpGroup[] = [
           {
             heading: '推荐使用顺序',
             body: [
-              '先在团队看板查看产品范围、交付负载和风险压力。',
+              '先在产品看板查看产品范围、交付负载和风险压力。',
               '再进入需求交付或产品资产处理具体需求、任务、Bug、知识和产品配置。',
               '出现接口异常、权限拒绝或执行失败时，优先查看审计与运行、执行诊断和帮助中心 FAQ。',
             ],
@@ -106,18 +106,18 @@ export const helpGroups: HelpGroup[] = [
     articles: [
       {
         key: 'dashboard',
-        keywords: ['团队看板', '趋势', '风险', '产品范围', '治理优先级'],
-        role: '具备团队看板读取权限的用户',
+        keywords: ['产品看板', '趋势', '风险', '产品范围', '治理优先级'],
+        role: '具备产品看板读取权限的用户',
         route: '/welcome',
         screenshots: [
           {
-            alt: '团队看板页面截图',
-            caption: '团队看板汇总产品范围内的交付、风险、工程活跃和用户声音趋势。',
+            alt: '产品看板页面截图',
+            caption: '产品看板汇总产品范围内的交付、风险、工程活跃和用户声音趋势。',
             src: '/help/screenshots/help-dashboard.png',
           },
         ],
         summary: '从管理视角查看交付、风险、工程活跃和用户声音。',
-        title: '团队看板',
+        title: '产品看板',
         sections: [
           {
             heading: '页面重点',
@@ -568,7 +568,7 @@ export const helpGroups: HelpGroup[] = [
   },
   {
     key: 'governance',
-    title: '运营治理',
+    title: '运维治理',
     articles: [
       {
         key: 'devops',
@@ -708,7 +708,7 @@ export const helpGroups: HelpGroup[] = [
     articles: [
       {
         key: 'system-users',
-        keywords: ['用户管理', '登录方式', '钉钉', '外部身份', '停用'],
+        keywords: ['用户管理', '登录方式', '钉钉', '外部身份', '停用', '邮箱', '设置密码', '邀请'],
         role: '系统管理员',
         route: '/system/users',
         screenshots: [
@@ -718,13 +718,15 @@ export const helpGroups: HelpGroup[] = [
             src: '/help/screenshots/help-system-users.png',
           },
         ],
-        summary: '维护用户资料、角色、启停状态和外部身份绑定。',
+        summary: '维护用户资料、角色、启停状态和外部身份绑定；新增用户通过邮箱邀请自行设置密码。',
         title: '用户管理',
         sections: [
           {
             heading: '管理重点',
             body: [
               '用户列表会展示登录方式、钉钉绑定企业和本地密码状态。',
+              '新增用户的登录账号必须是邮箱；密码不由管理员在后台设置，系统会向该邮箱发送设置密码链接，用户打开链接自行设置密码后即可用邮箱和密码登录。密码强度要求：至少 8 位，且必须包含英文大写字母、英文小写字母、数字和特殊字符。',
+              '未完成邮箱设置密码的用户本地密码状态为「未配置」，可在列表操作列点击「重发邀请」重新发送设置密码邮件；已配置密码的用户该操作为「重置密码」，点击后系统向该邮箱发送重置登录密码邮件（默认 72 小时有效、仅可使用一次），用户点击邮件链接设置新密码后生效，设置前原密码仍可用。',
               '停用、删除或降权管理员时，系统会保护最后一个 active admin。',
               '钉钉绑定冲突可通过外部身份管理能力排查，但操作会写入审计。',
             ],
@@ -733,19 +735,39 @@ export const helpGroups: HelpGroup[] = [
       },
       {
         key: 'system-roles',
-        keywords: ['角色管理', '菜单管理', '权限点', '权限诊断', 'viewer', '只读'],
+        keywords: ['角色管理', '菜单管理', '权限点', '权限诊断', '范围预览', '权限审计矩阵', 'viewer', '只读'],
         role: '系统管理员',
         route: '/system/roles',
         screenshots: [
           {
             alt: '角色与菜单页面截图',
-            caption: '角色管理页用于维护角色、权限点、菜单入口和数据范围。',
+            caption: '角色管理页采用多页签布局：角色定义、角色权限与范围预览、用户权限诊断；操作列提供「分配用户」入口。',
             src: '/help/screenshots/help-system-roles.png',
           },
+          {
+            alt: '分配用户页面截图',
+            caption: '分配用户独立页面分页展示当前占用该角色的用户，并支持从系统启用账号中批量分配或移除。',
+            src: '/help/screenshots/help-role-users.png',
+          },
         ],
-        summary: '维护角色、权限点、菜单入口和数据范围。',
+        summary: '维护角色、权限点、菜单入口和数据范围；分页签查看角色定义、权限范围预览和用户权限诊断；在独立页面管理角色占用用户。',
         title: '角色与菜单',
         sections: [
+          {
+            heading: '页面页签',
+            body: [
+              '角色管理页分为三个页签：默认第一个「角色定义」用于查询和维护角色列表；第二个「角色权限与范围预览」展示各角色的范围覆盖、高风险权限、菜单权限缺口和权限审计矩阵；第三个「用户权限诊断」输入用户 ID 解释账号为何能访问或被阻断。',
+              '页签可通过地址参数直达，例如 /system/roles?tab=preview（角色权限与范围预览）或 /system/roles?tab=diagnostics（用户权限诊断）。',
+            ],
+          },
+          {
+            heading: '分配用户',
+            body: [
+              '角色列表操作列的「分配用户」进入独立页面（/system/roles/{role_id}/users），列表只显示占用数量，不再在行内展开用户标签，避免用户较多时撑开表格。',
+              '独立页面分页展示当前占用该角色的用户，支持按显示名称或登录账号搜索；下方可从系统启用账号中多选并「分配到该角色」，或对已分配用户点击「移除」。',
+              '角色停用或不可分配时不能新增分配；删除角色前需先把占用用户移出该角色。',
+            ],
+          },
           {
             heading: '配置原则',
             body: [

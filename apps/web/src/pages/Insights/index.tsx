@@ -427,7 +427,7 @@ export default function InsightsPage() {
   return (
     <>
       <ManagementListPage<UserInsightRecord>
-        breadcrumbGroup="运营治理"
+        breadcrumbGroup="运维治理"
         columns={columns}
         dataSource={listState.rows}
         viewStorageKey="governance.insights"

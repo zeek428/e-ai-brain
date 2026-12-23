@@ -42,6 +42,42 @@ vi.mock('antd', async (importOriginal) => {
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
 
+const assigneeCandidatesResponse = () =>
+  new Response(
+    JSON.stringify({
+      data: {
+        items: [
+          {
+            display_name: 'AI Brain Admin',
+            id: 'user_admin',
+            username: 'admin@example.com',
+          },
+          {
+            display_name: 'QA 产品负责人',
+            id: 'user_qa_product_owner_example_com',
+            username: 'qa_product_owner@example.com',
+          },
+          {
+            display_name: '测试人员',
+            id: 'user_tester',
+            username: 'tester',
+          },
+        ],
+        total: 3,
+      },
+    }),
+    {
+      headers: { 'Content-Type': 'application/json' },
+      status: 200,
+    },
+  );
+
+async function selectAssigneeOption(dialog: HTMLElement, optionTitle: string) {
+  fireEvent.mouseDown(within(dialog).getByLabelText('处理人'));
+  const option = await within(document.body).findByTitle(optionTitle);
+  fireEvent.click(option);
+}
+
 describe('bug management page', () => {
   afterEach(() => {
     Modal.destroyAll();
@@ -70,6 +106,9 @@ describe('bug management page', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
       if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
         return jsonResponse({
           data: {
@@ -111,6 +150,7 @@ describe('bug management page', () => {
           {
             assignee: 'qa@example.com',
             created_at: '2026-06-04T08:00:00+00:00',
+            created_by: 'user_admin',
             description: '支付链路失败',
             duplicate_of_bug_id: 'bug_target',
             evidence: { log_id: 'log-1' },
@@ -160,6 +200,10 @@ describe('bug management page', () => {
 
     expect(await screen.findByText('支付失败')).toBeInTheDocument();
     expect(screen.getByText('创建时间')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '登记人' })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('AI Brain Admin (admin@example.com)'),
+    ).toBeInTheDocument();
     expect(screen.getByText('2026-06-04 16:00')).toBeInTheDocument();
     expect(screen.getByText('2026-06-04 16:10')).toBeInTheDocument();
     expect(screen.getByText('v1 MVP')).toBeInTheDocument();
@@ -252,6 +296,9 @@ describe('bug management page', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
       if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
         return jsonResponse({
           data: {
@@ -311,7 +358,7 @@ describe('bug management page', () => {
             skipped_count: 1,
             updated: bugRows.map((bug) => ({
               ...bug,
-              assignee: 'qa@example.com',
+              assignee: 'user_admin',
               severity: 'major',
               status: 'triaged',
             })),
@@ -328,6 +375,9 @@ describe('bug management page', () => {
 
     expect(await screen.findByText('批量 Bug 一')).toBeInTheDocument();
     expect(screen.getByText('批量 Bug 二')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getAllByText('AI Brain Admin (admin@example.com)'),
+    ).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('checkbox', { name: '选择 bug_batch_one' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '选择 bug_batch_two' }));
@@ -336,9 +386,7 @@ describe('bug management page', () => {
     const dialog = await screen.findByRole('dialog', { name: /批量处理 Bug/ });
     expect(within(dialog).getByLabelText('状态')).toBeInTheDocument();
     expect(within(dialog).getByLabelText('严重级别')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('处理人'), {
-      target: { value: 'qa@example.com' },
-    });
+    await selectAssigneeOption(dialog, 'AI Brain Admin (admin@example.com)');
     fireEvent.change(within(dialog).getByLabelText('处理说明'), {
       target: { value: '批量分诊给 QA' },
     });
@@ -354,7 +402,7 @@ describe('bug management page', () => {
       ([path, init]) => path === '/api/bugs/batch-update' && init?.method === 'POST',
     );
     expect(JSON.parse(String(batchCall?.[1]?.body))).toEqual({
-      assignee: 'qa@example.com',
+      assignee: 'user_admin',
       bug_ids: ['bug_batch_one', 'bug_batch_two'],
       reason: '批量分诊给 QA',
     });
@@ -377,6 +425,9 @@ describe('bug management page', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
       if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
         return jsonResponse({ data: { items: [], total: 0 } });
       }
@@ -451,6 +502,9 @@ describe('bug management page', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
       expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-viewer' });
       if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
         return jsonResponse({
@@ -546,6 +600,9 @@ describe('bug management page', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
       if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
         const fillerProducts = Array.from({ length: 11 }, (_, index) => ({
           code: `QA-${index + 1}`,
@@ -657,6 +714,9 @@ describe('bug management page', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
       if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
         return jsonResponse({
           data: {
@@ -860,5 +920,167 @@ describe('bug management page', () => {
         }),
       ]),
     );
+  });
+
+  it('selects a system account as the bug assignee instead of typing free text', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
+      if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                code: 'AI-BRAIN',
+                id: 'product_ai_brain',
+                name: 'AI Brain',
+                status: 'active',
+              },
+            ],
+            total: 1,
+          },
+        });
+      }
+      if (
+        path === '/api/product-versions' ||
+        (path.startsWith('/api/product-versions?') && !path.includes('active_only=true'))
+      ) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (path === '/api/product-versions?active_only=true') {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if ((path === '/api/bugs' || path.startsWith('/api/bugs?')) && method === 'GET') {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (path === '/api/bugs' && method === 'POST') {
+        return jsonResponse({ data: { id: 'bug_assigned' } });
+      }
+      throw new Error(`Unexpected fetch call: ${path} ${method}`);
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<BugsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /登记 Bug/ }));
+    const dialog = await screen.findByRole('dialog');
+    const assigneeField = within(dialog).getByLabelText('处理人');
+    expect(assigneeField).toHaveAttribute('role', 'combobox');
+    expect(within(dialog).queryByPlaceholderText('可选，例如 qa@example.com')).not.toBeInTheDocument();
+
+    await selectAssigneeOption(dialog, 'QA 产品负责人 (qa_product_owner@example.com)');
+    fireEvent.change(within(dialog).getByLabelText('Bug 标题'), {
+      target: { value: '处理人选择 Bug' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('描述'), {
+      target: { value: '处理人应来自系统账号列表。' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.map(([path, init]) => [path, init?.method, init?.body])).toContainEqual([
+        '/api/bugs',
+        'POST',
+        JSON.stringify({
+          assignee: 'user_qa_product_owner_example_com',
+          description: '处理人应来自系统账号列表。',
+          evidence: {},
+          product_id: 'product_ai_brain',
+          reproduce_steps: [],
+          severity: 'major',
+          source: 'manual_test',
+          title: '处理人选择 Bug',
+        }),
+      ]),
+    );
+  });
+
+  it('filters bugs by assignee and created_by system accounts', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    const bugRows = [
+      {
+        assignee: 'user_tester',
+        created_at: '2026-06-04T09:00:00+00:00',
+        created_by: 'user_admin',
+        description: '按处理人与登记人筛选',
+        id: 'bug_filter_match',
+        product_id: 'product_ai_brain',
+        reproduce_steps: [],
+        severity: 'major',
+        source: 'manual_test',
+        status: 'open',
+        title: '筛选命中 Bug',
+      },
+    ];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
+      if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (
+        path === '/api/product-versions' ||
+        (path.startsWith('/api/product-versions?') && !path.includes('active_only=true'))
+      ) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (path === '/api/product-versions?active_only=true') {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if ((path === '/api/bugs' || path.startsWith('/api/bugs?')) && method === 'GET') {
+        const hasAccountFilters = path.includes('assignee=') || path.includes('created_by=');
+        const matches =
+          !hasAccountFilters ||
+          (path.includes('assignee=user_tester') && path.includes('created_by=user_admin'));
+        return jsonResponse({
+          data: {
+            items: matches ? bugRows : [],
+            page: 1,
+            page_size: 10,
+            total: matches ? 1 : 0,
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch call: ${path} ${method}`);
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<BugsPage />);
+
+    expect(await screen.findByText('筛选命中 Bug')).toBeInTheDocument();
+    expect(screen.getByLabelText('处理人')).toBeInTheDocument();
+    expect(screen.getByLabelText('登记人')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('处理人'), { target: { value: 'user_tester' } });
+    fireEvent.change(screen.getByLabelText('登记人'), { target: { value: 'user_admin' } });
+    fireEvent.submit(screen.getByRole('form', { name: '查询表格' }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls
+          .map(([path]) => String(path))
+          .some((path) => path.includes('assignee=user_tester') && path.includes('created_by=user_admin')),
+      ).toBe(true),
+    );
+    const row = screen.getByText('筛选命中 Bug').closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText('测试人员 (tester)')).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText('AI Brain Admin (admin@example.com)')).toBeInTheDocument();
   });
 });

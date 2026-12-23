@@ -155,7 +155,7 @@ export default function LoginPage() {
     <main className="login-shell">
       <Card className="login-card">
         <div className="login-heading">
-          <Typography.Title level={1}>Enterprise AI Brain</Typography.Title>
+          <Typography.Title level={1}>IT AI Brain</Typography.Title>
         </div>
         {error ? <Alert showIcon title={error} type="error" /> : null}
         <Form<LoginFormValues>
@@ -212,6 +212,12 @@ export default function LoginPage() {
             登录
           </Button>
         </Form>
+        <Typography.Paragraph
+          style={{ marginBottom: 0, marginTop: 12, textAlign: 'center' }}
+          type="secondary"
+        >
+          忘记密码？请联系系统管理员在「系统管理 / 用户管理」中点击「重置密码」，系统会向您的邮箱发送重置密码邮件。
+        </Typography.Paragraph>
         {dingtalkLoginEnabled ? (
           <>
             <Divider plain>或</Divider>

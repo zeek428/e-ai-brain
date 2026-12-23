@@ -244,14 +244,14 @@ export const layout = ({ initialState }: { initialState?: InitialState }) => ({
       Boolean(storedUser) || initialState?.currentUser?.isAuthenticated,
     );
   },
-  menuFooterRender: () => <span className="menu-footer">Enterprise AI Brain v1</span>,
+  menuFooterRender: () => <span className="menu-footer">IT AI Brain v1</span>,
   navTheme: 'light',
   onPageChange: () => {
     redirectToLoginIfNeeded();
   },
   siderWidth: 256,
   splitMenus: false,
-  title: 'Enterprise AI Brain',
+  title: 'IT AI Brain',
 });
 
 export function rootContainer(container: ReactNode) {

@@ -24,6 +24,7 @@ import {
   batchUpdateManagementBugs,
   createManagementBug,
   deleteManagementBug,
+  fetchBugAssigneeCandidates,
   fetchBugProductContextOptions,
   fullChainSubjectHref,
   fetchManagementBugImagePreview,
@@ -107,6 +108,11 @@ export default function BugsPage() {
     status: productContextStatus,
   } = useRemoteRows(fetchBugProductContextOptions);
   const {
+    error: assigneeCandidatesError,
+    rows: assigneeCandidates,
+    status: assigneeCandidatesStatus,
+  } = useRemoteRows(fetchBugAssigneeCandidates);
+  const {
     error: duplicateBugsError,
     reload: reloadDuplicateBugs,
     rows: duplicateBugs,
@@ -157,6 +163,37 @@ export default function BugsPage() {
         }));
     },
     [duplicateBugs, editingBug?.id, editingBug?.productId, selectedProductId],
+  );
+  const assigneeOptions = useMemo(
+    () =>
+      assigneeCandidates.map((candidate) => ({
+        label: `${candidate.displayName} (${candidate.username})`,
+        value: candidate.id,
+      })),
+    [assigneeCandidates],
+  );
+  const assigneeLabelById = useMemo(
+    () => new Map(assigneeOptions.map((option) => [option.value, option.label])),
+    [assigneeOptions],
+  );
+  const editAssigneeOptions = useMemo(() => {
+    const legacyAssignee = editingBug?.assignee;
+    if (!legacyAssignee || legacyAssignee === '-' || assigneeLabelById.has(legacyAssignee)) {
+      return assigneeOptions;
+    }
+    return [
+      ...assigneeOptions,
+      { label: `${legacyAssignee}（历史值）`, value: legacyAssignee },
+    ];
+  }, [assigneeLabelById, assigneeOptions, editingBug?.assignee]);
+  const formatBugAssignee = useCallback(
+    (assignee?: string) => {
+      if (!assignee || assignee === '-') {
+        return '-';
+      }
+      return assigneeLabelById.get(assignee) ?? assignee;
+    },
+    [assigneeLabelById],
   );
   const reload = useCallback(async () => {
     setListState((current) => ({ ...current, status: 'loading' }));
@@ -302,7 +339,7 @@ export default function BugsPage() {
     closeBugImagePreview();
     form.resetFields();
     form.setFieldsValue({
-      assignee: row.assignee === '-' ? undefined : row.assignee,
+      assignee: !row.assignee || row.assignee === '-' ? undefined : row.assignee,
       description: row.description ?? '',
       duplicate_of_bug_id: row.duplicateOfBugId,
       evidence_json: formatEvidenceJson(evidenceWithoutImages(row.evidence)),
@@ -543,26 +580,19 @@ export default function BugsPage() {
         dataIndex: 'id',
         sorter: true,
         title: 'Bug 编号',
+        width: 132,
       },
       {
         dataIndex: 'title',
         sorter: true,
         title: 'Bug 标题',
-      },
-      {
-        dataIndex: 'module',
-        sorter: true,
-        title: '所属模块',
-      },
-      {
-        dataIndex: 'versionName',
-        sorter: true,
-        title: '迭代版本',
+        width: 160,
       },
       {
         dataIndex: 'severity',
         sorter: true,
         title: '严重级别',
+        width: 90,
         render: (_, row) => {
           const severity = severityLabels[row.severity];
           return <StatusTag color={severity.color} label={severity.label} />;
@@ -572,29 +602,55 @@ export default function BugsPage() {
         dataIndex: 'status',
         sorter: true,
         title: '状态',
+        width: 90,
         render: (_, row) => {
           const statusLabel = statusLabels[row.status];
           return <StatusTag color={statusLabel.color} label={statusLabel.label} />;
         },
       },
       {
+        dataIndex: 'createdBy',
+        render: (_, row) => formatBugAssignee(row.createdBy),
+        sorter: true,
+        title: '登记人',
+        width: 170,
+      },
+      {
+        dataIndex: 'assignee',
+        render: (_, row) => formatBugAssignee(row.assignee),
+        sorter: true,
+        title: '处理人',
+        width: 170,
+      },
+      {
+        dataIndex: 'module',
+        sorter: true,
+        title: '所属模块',
+        width: 170,
+      },
+      {
+        dataIndex: 'versionName',
+        sorter: true,
+        title: '迭代版本',
+        width: 170,
+      },
+      {
         dataIndex: 'source',
         sorter: true,
         title: '来源',
+        width: 150,
         render: (_, row) => {
           const source = sourceLabels[row.source];
           return <StatusTag color={source.color} label={source.label} />;
         },
       },
       {
-        dataIndex: 'assignee',
-        sorter: true,
-        title: '处理人',
-      },
-      {
         dataIndex: 'createdAt',
+        defaultSortOrder: 'descend',
+        sortDirections: ['descend', 'ascend'],
         sorter: true,
         title: '创建时间',
+        width: 170,
       },
       {
         key: 'actions',
@@ -637,7 +693,7 @@ export default function BugsPage() {
         ),
       },
     ],
-    [canManageBugs, handleDelete, handlePromoteAiTask, openEditModal, promotingBugId],
+    [canManageBugs, formatBugAssignee, handleDelete, handlePromoteAiTask, openEditModal, promotingBugId],
   );
 
   return (
@@ -651,6 +707,8 @@ export default function BugsPage() {
           { label: 'Bug 标题', name: 'title', type: 'text' },
           { label: '所属模块', name: 'module', type: 'text' },
           { label: '迭代版本', name: 'versionName', type: 'text' },
+          { label: '处理人', name: 'assignee', options: assigneeOptions, type: 'select' },
+          { label: '登记人', name: 'createdBy', options: assigneeOptions, type: 'select' },
           {
             label: '严重级别',
             name: 'severity',
@@ -679,7 +737,9 @@ export default function BugsPage() {
           },
         ]}
         loading={listState.status === 'loading'}
-        notice={formatRemoteRowsError(listState.error ?? productContextError ?? duplicateBugsError)}
+        notice={formatRemoteRowsError(
+          listState.error ?? productContextError ?? duplicateBugsError ?? assigneeCandidatesError,
+        )}
         onPrimaryAction={canManageBugs ? openCreateModal : undefined}
         onReload={() => void reload()}
         primaryAction={canManageBugs ? '登记 Bug' : undefined}
@@ -743,7 +803,14 @@ export default function BugsPage() {
             />
           </Form.Item>
           <Form.Item label="处理人" name="assignee">
-            <Input placeholder="可选，例如 qa@example.com" />
+            <Select
+              allowClear
+              loading={assigneeCandidatesStatus === 'loading'}
+              optionFilterProp="label"
+              options={assigneeOptions}
+              placeholder="可选，请选择系统账号用户"
+              showSearch
+            />
           </Form.Item>
           <Form.Item label="处理说明" name="reason">
             <Input.TextArea placeholder="可选，写入批量审计" rows={2} />
@@ -853,7 +920,14 @@ export default function BugsPage() {
             />
           </Form.Item>
           <Form.Item label="处理人" name="assignee">
-            <Input />
+            <Select
+              allowClear
+              loading={assigneeCandidatesStatus === 'loading'}
+              optionFilterProp="label"
+              options={editAssigneeOptions}
+              placeholder="可选，请选择系统账号用户"
+              showSearch
+            />
           </Form.Item>
           <Form.Item label="描述" name="description" rules={[{ required: true, message: '请输入 Bug 描述' }]}>
             <Input.TextArea rows={4} />

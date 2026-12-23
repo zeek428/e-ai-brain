@@ -8,16 +8,18 @@ import {
 import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import { Button, Form, Input, Modal, Popconfirm, Select, Space, Steps, Tag, Typography, message } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DateStringPicker } from '../../components/DateStringPicker';
 import { ManagementListPage, StatusTag, type ManagementListQuery } from '../../components/ManagementListPage';
+import { OwnerSelect } from './OwnerSelect';
 import type {
   ProductGitRepositoryRecord,
   ProductMemberCandidateRecord,
   ProductMemberRecord,
   ProductMemberRoleOption,
   ProductModuleRecord,
+  ProductOwnerCandidateRecord,
   ProductRecord,
   ProductRelatedSystemRecord,
   ProductVersionRecord,
@@ -41,6 +43,7 @@ import {
   fetchProductMembers,
   fetchProductGitRepositoryRecords,
   fetchProductModules,
+  fetchProductOwnerCandidates,
   fetchProductRelatedSystems,
   fetchProductVersions,
   getStoredCurrentUser,
@@ -97,6 +100,9 @@ export default function ProductsPage() {
   const [relatedSystemRows, setRelatedSystemRows] = useState<ProductRelatedSystemRecord[]>([]);
   const [repositoryRows, setRepositoryRows] = useState<ProductGitRepositoryRecord[]>([]);
   const [memberRows, setMemberRows] = useState<ProductMemberRecord[]>([]);
+  const [ownerCandidates, setOwnerCandidates] = useState<ProductOwnerCandidateRecord[]>([]);
+  const [ownerCandidatesLoading, setOwnerCandidatesLoading] = useState(false);
+  const ownerCandidatesRequested = useRef(false);
   const [memberCandidates, setMemberCandidates] = useState<ProductMemberCandidateRecord[]>([]);
   const [memberCandidateMinimumKeywordLength, setMemberCandidateMinimumKeywordLength] = useState(0);
   const [memberRevision, setMemberRevision] = useState('');
@@ -235,11 +241,28 @@ export default function ProductsPage() {
     }
   }, [canReadMembers]);
 
+  const loadOwnerCandidates = useCallback(async () => {
+    if (ownerCandidatesRequested.current) {
+      return;
+    }
+    ownerCandidatesRequested.current = true;
+    setOwnerCandidatesLoading(true);
+    try {
+      setOwnerCandidates(await fetchProductOwnerCandidates());
+    } catch (loadError) {
+      ownerCandidatesRequested.current = false;
+      message.error(formatMutationError(loadError));
+    } finally {
+      setOwnerCandidatesLoading(false);
+    }
+  }, []);
+
   const openCreateModal = () => {
     if (!canManageProducts) {
       message.warning('当前账号只有产品只读权限，不能新增产品');
       return;
     }
+    void loadOwnerCandidates();
     setEditingProduct(null);
     form.resetFields();
     form.setFieldsValue({
@@ -274,6 +297,7 @@ export default function ProductsPage() {
       message.warning('当前账号只有产品只读权限，不能编辑产品');
       return;
     }
+    void loadOwnerCandidates();
     setEditingProduct(row);
     form.setFieldsValue({
       code: row.code,
@@ -282,12 +306,13 @@ export default function ProductsPage() {
       status: row.status,
     });
     setIsModalOpen(true);
-  }, [canManageProducts, form]);
+  }, [canManageProducts, form, loadOwnerCandidates]);
 
   const openConfigModal = useCallback((row: ProductRecord) => {
+    void loadOwnerCandidates();
     setConfigProduct(row);
     void loadProductResources(row.id);
-  }, [loadProductResources]);
+  }, [loadOwnerCandidates, loadProductResources]);
 
   const closeConfigModal = useCallback(() => {
     setConfigProduct(null);
@@ -743,7 +768,7 @@ export default function ProductsPage() {
     () => [
       { dataIndex: 'code', search: false, title: '模块编码' },
       { dataIndex: 'name', search: false, title: '模块名称' },
-      { dataIndex: 'ownerTeam', search: false, title: '负责团队' },
+      { dataIndex: 'ownerTeam', search: false, title: '负责人' },
       {
         dataIndex: 'status',
         search: false,
@@ -825,7 +850,7 @@ export default function ProductsPage() {
     () => [
       { dataIndex: 'code', search: false, title: '系统编码' },
       { dataIndex: 'name', search: false, title: '系统名称' },
-      { dataIndex: 'ownerTeam', search: false, title: '负责团队' },
+      { dataIndex: 'ownerTeam', search: false, title: '负责人' },
       {
         dataIndex: 'status',
         search: false,
@@ -924,7 +949,7 @@ export default function ProductsPage() {
       {
         dataIndex: 'ownerTeam',
         sorter: true,
-        title: '负责团队',
+        title: '负责人',
       },
       {
         dataIndex: 'version',
@@ -994,7 +1019,7 @@ export default function ProductsPage() {
         filters={[
           { label: '产品编码', name: 'code', type: 'text' },
           { label: '产品名称', name: 'name', type: 'text' },
-          { label: '负责团队', name: 'ownerTeam', type: 'text' },
+          { label: '负责人', name: 'ownerTeam', type: 'text' },
           {
             label: '状态',
             name: 'status',
@@ -1070,7 +1095,7 @@ export default function ProductsPage() {
               {
                 content: (
                   <Space orientation="vertical" size={6}>
-                    <Text>创建产品编码、产品名称、负责团队和默认版本。</Text>
+                    <Text>创建产品编码、产品名称、负责人和默认版本。</Text>
                     <Space wrap>
                       {canManageProducts ? (
                         <Button onClick={openCreateProductFromOnboarding} size="small" type="primary">
@@ -1159,8 +1184,8 @@ export default function ProductsPage() {
           <Form.Item label="产品名称" name="name" rules={[{ required: true, message: '请输入产品名称' }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="负责团队" name="owner_team">
-            <Input />
+          <Form.Item label="负责人" name="owner_team" extra="仅可选择具备产品负责人角色的用户">
+            <OwnerSelect aria-label="产品负责人" candidates={ownerCandidates} candidatesLoading={ownerCandidatesLoading} />
           </Form.Item>
           <Form.Item label="描述" name="description">
             <Input.TextArea rows={3} />
@@ -1359,8 +1384,8 @@ export default function ProductsPage() {
               <Form.Item label="模块名称" name="name" rules={[{ required: true, message: '请输入模块名称' }]}>
                 <Input />
               </Form.Item>
-              <Form.Item label="负责团队" name="owner_team">
-                <Input aria-label="模块负责团队" />
+              <Form.Item label="负责人" name="owner_team">
+                <OwnerSelect aria-label="模块负责人" candidates={ownerCandidates} candidatesLoading={ownerCandidatesLoading} />
               </Form.Item>
               <Form.Item label="状态" name="status" rules={[{ required: true, message: '请选择状态' }]}>
                 <Select
@@ -1431,8 +1456,8 @@ export default function ProductsPage() {
               <Form.Item label="系统名称" name="name" rules={[{ required: true, message: '请输入系统名称' }]}>
                 <Input />
               </Form.Item>
-              <Form.Item label="系统负责团队" name="owner_team">
-                <Input />
+              <Form.Item label="负责人" name="owner_team">
+                <OwnerSelect aria-label="系统负责人" candidates={ownerCandidates} candidatesLoading={ownerCandidatesLoading} />
               </Form.Item>
               <Form.Item label="描述" name="description">
                 <Input.TextArea rows={3} />

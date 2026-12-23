@@ -12,6 +12,12 @@ const routes = [
     layout: false,
   },
   {
+    path: '/set-password',
+    component: './PasswordSetup',
+    hideInMenu: true,
+    layout: false,
+  },
+  {
     path: '/account/profile',
     component: './AccountProfile',
     hideInMenu: true,
@@ -29,7 +35,7 @@ const routes = [
   },
   {
     path: '/welcome',
-    name: '团队看板',
+    name: '产品看板',
     icon: 'HomeOutlined',
     component: './Dashboard',
   },
@@ -161,7 +167,7 @@ const routes = [
   },
   {
     path: '/governance',
-    name: '运营治理',
+    name: '运维治理',
     icon: 'ControlOutlined',
     routes: [
       {
@@ -232,6 +238,12 @@ const routes = [
         name: '角色管理',
         icon: 'SafetyCertificateOutlined',
         component: './Roles',
+      },
+      {
+        path: '/system/roles/:roleId/users',
+        name: '分配用户',
+        component: './RoleUsers',
+        hideInMenu: true,
       },
       {
         path: '/system/menus',

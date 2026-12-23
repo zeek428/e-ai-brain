@@ -88,6 +88,12 @@ export type ProductRelatedSystemRecord = {
   status: 'active' | 'inactive';
 };
 
+export type ProductOwnerCandidateRecord = {
+  displayName: string;
+  id: string;
+  username: string;
+};
+
 export type ProductMemberCandidateRecord = {
   displayName: string;
   id: string;
@@ -159,6 +165,7 @@ export type RequirementRecord = {
 export type BugRecord = {
   assignee: string;
   createdAt: string;
+  createdBy?: string;
   description?: string;
   duplicateOfBugId?: string;
   evidence?: Record<string, unknown>;

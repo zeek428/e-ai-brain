@@ -214,6 +214,7 @@ export async function apiFormRequest<T>(
 function shouldHandleUnauthorizedResponse(path: string) {
   return !(
     path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/password-setup') ||
     path.startsWith('/api/auth/dingtalk/exchange-ticket') ||
     path.startsWith('/api/auth/providers')
   );
@@ -223,6 +224,7 @@ function shouldHandleForbiddenResponse(path: string) {
   return !(
     path.startsWith('/api/auth/me') ||
     path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/password-setup') ||
     path.startsWith('/api/auth/dingtalk/exchange-ticket') ||
     path.startsWith('/api/auth/providers')
   );

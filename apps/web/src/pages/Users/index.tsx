@@ -2,6 +2,8 @@ import {
   DeleteOutlined,
   DisconnectOutlined,
   EditOutlined,
+  KeyOutlined,
+  MailOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
@@ -22,21 +24,24 @@ import {
   deleteManagementUser,
   fetchRoleDefinitions,
   fetchManagementUserList,
+  resendManagementUserInvitation,
+  resetManagementUserPassword,
   unbindSystemExternalIdentity,
   updateManagementUser,
   type RemoteListPerformance,
 } from '../../services/aiBrain';
 import type { UserListQuery } from '../../services/aiBrain';
-import { formatMutationError, trimText } from '../../utils/managementCrud';
+import { formatMutationError } from '../../utils/managementCrud';
 
 type UserFormValues = {
   display_name: string;
   mobile?: string;
-  password?: string;
   roles?: string[];
   status: UserRecord['status'];
   username: string;
 };
+
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const userSortFieldMap: Record<string, string> = {
   displayName: 'display_name',
@@ -196,15 +201,19 @@ export default function UsersPage() {
   }, [form]);
 
   const handleSave = async () => {
-    const values = await form.validateFields();
+    let values: UserFormValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
     const roles = values.roles ?? [];
     const payload = {
       display_name: values.display_name.trim(),
       mobile: values.mobile?.trim() ?? '',
-      password: trimText(values.password),
       roles: roles.length ? roles : ['viewer'],
       status: values.status,
-      username: values.username.trim(),
+      ...(editingUser ? {} : { username: values.username.trim() }),
     };
 
     setIsSaving(true);
@@ -213,8 +222,14 @@ export default function UsersPage() {
         await updateManagementUser(editingUser.id, payload);
         message.success('用户已更新');
       } else {
-        await createManagementUser(payload);
-        message.success('用户已创建');
+        const created = await createManagementUser(payload);
+        if (created.invitation_email_sent) {
+          message.success('用户已创建，设置密码邮件已发送到该邮箱');
+        } else {
+          message.warning(
+            `用户已创建，但设置密码邮件发送失败（${created.invitation_email_error ?? 'EMAIL_DELIVERY_FAILED'}），请检查系统设置中的邮件配置后重发邀请邮件`,
+          );
+        }
       }
       setIsModalOpen(false);
       void reload();
@@ -224,6 +239,38 @@ export default function UsersPage() {
       setIsSaving(false);
     }
   };
+
+  const handleResendInvitation = useCallback(async (row: UserRecord) => {
+    try {
+      const result = await resendManagementUserInvitation(row.id);
+      if (result.invitation_email_sent) {
+        message.success('设置密码邮件已重新发送');
+      } else {
+        message.warning(
+          `设置密码邮件发送失败（${result.invitation_email_error ?? 'EMAIL_DELIVERY_FAILED'}），请检查系统设置中的邮件配置`,
+        );
+      }
+      await reload();
+    } catch (resendError) {
+      message.error(formatMutationError(resendError));
+    }
+  }, [reload]);
+
+  const handleResetPassword = useCallback(async (row: UserRecord) => {
+    try {
+      const result = await resetManagementUserPassword(row.id);
+      if (result.invitation_email_sent) {
+        message.success('重置密码邮件已发送，用户可通过邮件链接设置新密码');
+      } else {
+        message.warning(
+          `重置密码邮件发送失败（${result.invitation_email_error ?? 'EMAIL_DELIVERY_FAILED'}），请检查系统设置中的邮件配置`,
+        );
+      }
+      await reload();
+    } catch (resetError) {
+      message.error(formatMutationError(resetError));
+    }
+  }, [reload]);
 
   const handleDelete = useCallback(async (row: UserRecord) => {
     try {
@@ -369,6 +416,27 @@ export default function UsersPage() {
                 删除
               </Button>
             </Popconfirm>
+            {!row.localPasswordConfigured ? (
+              <Popconfirm
+                okText="发送"
+                onConfirm={() => void handleResendInvitation(row)}
+                title={`向 ${row.username} 重新发送设置密码邮件？`}
+              >
+                <Button icon={<MailOutlined />} type="link">
+                  重发邀请
+                </Button>
+              </Popconfirm>
+            ) : (
+              <Popconfirm
+                okText="发送"
+                onConfirm={() => void handleResetPassword(row)}
+                title={`向 ${row.username} 发送重置密码邮件？用户点击邮件链接可设置新密码，原密码在设置新密码前仍可使用。`}
+              >
+                <Button icon={<KeyOutlined />} type="link">
+                  重置密码
+                </Button>
+              </Popconfirm>
+            )}
             {row.dingtalkBinding?.bound && row.dingtalkBinding.identity_id ? (
               <Popconfirm
                 okText="解绑"
@@ -384,7 +452,14 @@ export default function UsersPage() {
         ),
       },
     ],
-    [handleDelete, handleUnbindDingTalk, openEditModal, roleByCode],
+    [
+      handleDelete,
+      handleResendInvitation,
+      handleResetPassword,
+      handleUnbindDingTalk,
+      openEditModal,
+      roleByCode,
+    ],
   );
 
   return (
@@ -511,8 +586,24 @@ export default function UsersPage() {
         title={editingUser ? '编辑用户' : '新增用户'}
       >
         <Form<UserFormValues> form={form} layout="vertical">
-          <Form.Item label="登录账号" name="username" rules={[{ required: true, message: '请输入登录账号' }]}>
-            <Input disabled={Boolean(editingUser)} />
+          <Form.Item
+            extra={
+              editingUser
+                ? '登录账号创建后不可修改'
+                : '登录账号必须是邮箱，用户将收到设置密码邮件'
+            }
+            label="登录账号"
+            name="username"
+            rules={
+              editingUser
+                ? []
+                : [
+                    { required: true, message: '请输入登录账号邮箱' },
+                    { pattern: EMAIL_PATTERN, message: '登录账号必须是有效的邮箱地址' },
+                  ]
+            }
+          >
+            <Input disabled={Boolean(editingUser)} placeholder="name@company.com" />
           </Form.Item>
           <Form.Item label="显示名称" name="display_name" rules={[{ required: true, message: '请输入显示名称' }]}>
             <Input />
@@ -532,13 +623,6 @@ export default function UsersPage() {
               </Space>
             </Form.Item>
           ) : null}
-          <Form.Item
-            label={editingUser ? '重置密码' : '登录密码'}
-            name="password"
-            rules={editingUser ? [] : [{ required: true, message: '请输入登录密码' }]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
           <Form.Item label="角色" name="roles" rules={[{ required: true, message: '请选择角色' }]}>
             <Select
               disabled={roleOptions.length === 0}

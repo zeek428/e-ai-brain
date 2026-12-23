@@ -71,6 +71,13 @@ export type LoginChallengeAnswer = {
   challengeId: string;
 };
 
+export type PasswordSetupCompleteResponse = {
+  access_token: string;
+  expires_in: number;
+  token_type: string;
+  user: CurrentUserResponse;
+};
+
 export type AuthProfileUpdatePayload = {
   current_password?: string;
   display_name?: string;
@@ -217,7 +224,11 @@ function pathMatchesPattern(pattern: string, pathname: string) {
 }
 
 function canCurrentPathRemain(user: CurrentUserResponse, pathname: string) {
-  if (pathname === '/login' || pathname === '/login/dingtalk/callback') {
+  if (
+    pathname === '/login' ||
+    pathname === '/login/dingtalk/callback' ||
+    pathname === '/set-password'
+  ) {
     return true;
   }
   const menuPaths = collectAuthorizedPaths(user.menu_tree);
@@ -259,6 +270,32 @@ export async function fetchLoginChallenge(): Promise<LoginChallengeResponse> {
   return apiRequest<LoginChallengeResponse>('/api/auth/login-challenge', {
     method: 'POST',
   });
+}
+
+export async function validatePasswordSetupToken(
+  token: string,
+): Promise<{ expires_at?: string; purpose?: string; valid: boolean }> {
+  const params = new URLSearchParams({ token });
+  return apiRequest<{ expires_at?: string; purpose?: string; valid: boolean }>(
+    `/api/auth/password-setup/validate?${params.toString()}`,
+    { method: 'POST' },
+  );
+}
+
+export async function completePasswordSetup(
+  token: string,
+  newPassword: string,
+): Promise<LoginResponse> {
+  const response = await apiRequest<PasswordSetupCompleteResponse>(
+    '/api/auth/password-setup/complete',
+    {
+      body: { new_password: newPassword, token },
+      method: 'POST',
+    },
+  );
+  saveAccessToken(response.access_token);
+  saveCurrentUser(response.user);
+  return response;
 }
 
 export async function login(

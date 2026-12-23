@@ -1,7 +1,7 @@
 import { getAccessToken, logout } from './services/aiBrain';
 import { navigateTo } from './utils/navigation';
 
-const PUBLIC_AUTH_PATHS = new Set(['/login', '/login/dingtalk/callback']);
+const PUBLIC_AUTH_PATHS = new Set(['/login', '/login/dingtalk/callback', '/set-password']);
 
 function loginRedirectFor(pathname: string, search: string) {
   const target = `${pathname}${search}`;
