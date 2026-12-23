@@ -90,7 +90,7 @@
 | 4 | 知识沉淀确认     | `knowledge_deposits`      | 持有 `knowledge.deposit.decide` 权限（roles.py 种子中 admin / reviewer / knowledge_owner 已含此权限，与知识中心现规则一致） | `status='pending'`              | 知识中心沉淀确认区                     |
 | 5 | 分配给我的需求    | `requirements`            | `assignee` 匹配（邮箱/显示名/id 归一化匹配，见下）                        | `submitted` / `approved` 等需处理状态 | `/delivery/requirements`（带筛选） |
 | 6 | 分配给我的 Bug  | `bugs`                    | `assignee` 匹配                                            | `status <> 'closed'`            | `/delivery/bugs`（带筛选）         |
-| 7 | 我的异常 AI 任务 | `ai_tasks`                | `created_by = 当前用户 id`                                   | `failed` / `blocked` 等异常态       | `/delivery/rd-tasks`（带筛选）     |
+| 7 | 我的异常 AI 任务 | `ai_tasks`                | `created_by = 当前用户 id`                                   | `failed` / `blocked`（`cancelled` 是用户主动取消，不属于待办）       | `/delivery/rd-tasks`（带筛选）     |
 | 8 | 研发工作项待人工   | `rd_work_items`           | 经 `rd_run_seats.human_user_id = 当前用户 id`（owner/reviewer seat，`status='active'`）定位所属 run 的 work item；绑定是硬外键 `REFERENCES users(id)`，非文本匹配 | `waiting_human` / `blocked`     | 研发协同对应 run                    |
 
 P1 候选源（不进 P0）：迭代版本建议确认（`007_iteration_planning` 的 suggested 态）、被 @ 的助理会话、定时作业失败（仅管理员）。

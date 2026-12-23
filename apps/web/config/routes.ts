@@ -34,6 +34,23 @@ const routes = [
     redirect: '/login',
   },
   {
+    path: '/my',
+    name: '个人工作台',
+    icon: 'UserOutlined',
+    routes: [
+      {
+        path: '/my',
+        redirect: '/my/todos',
+      },
+      {
+        path: '/my/todos',
+        name: '我的待办',
+        icon: 'CheckSquareOutlined',
+        component: './MyWorkspace/MyTodos',
+      },
+    ],
+  },
+  {
     path: '/welcome',
     name: '产品看板',
     icon: 'HomeOutlined',

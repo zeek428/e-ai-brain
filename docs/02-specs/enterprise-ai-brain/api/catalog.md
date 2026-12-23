@@ -217,6 +217,8 @@
 | Output | GET | `/api/export/tasks/{task_id}/markdown` | 导出 Markdown 方案。 |
 | Audit | GET | `/api/audit/events` | 查询审计事件；要求 `audit.read`，支持主体、操作者、事件类型和时间范围过滤。 |
 | Audit | GET | `/api/audit/events/export` | 按审计筛选条件导出 CSV 摘要。 |
+| Personal Workspace | GET | `/api/personal-workspace/summary` | 当前用户待办与在途统计；仅要求登录，数据按归属过滤，无权限点门禁。 |
+| Personal Workspace | GET | `/api/personal-workspace/todos` | 当前用户统一待办列表；支持 `todo_type` 单类型精确筛选（8 类：人工评审/协同决策/助理草案/知识沉淀/需求/Bug/异常 AI 任务/研发工作项）、`keyword`、`product_id` 与服务端分页；"全部"视图每源限近期条数并带 `truncated` 标记。 |
 | DevOps | GET | `/api/devops/gitlab/daily-code-metrics` | 查询真实 GitLab 每日提交和代码质量审核结果。 |
 | DevOps | POST | `/api/devops/gitlab/daily-code-metrics` | 登记真实 GitLab 每日提交和代码质量审核结果。 |
 | DevOps | GET | `/api/devops/operational-metrics` | 查询研发运营统一聚合列表，支持服务端分页、排序和筛选。 |

@@ -359,6 +359,51 @@ class BugReadRepository:
         )
         return {row[0]: _bug_from_row(row) for row in cursor.fetchall()}
 
+    def list_bug_summaries_by_assignees(
+        self,
+        *,
+        assignees: list[str],
+        excluded_statuses: set[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Bugs assigned to any of the given identity keys (personal workspace)."""
+        if not assignees:
+            return []
+        placeholders = ", ".join(["%s"] * len(assignees))
+        params: list[Any] = list(assignees)
+        excluded_clause = ""
+        if excluded_statuses:
+            status_placeholders = ", ".join(["%s"] * len(excluded_statuses))
+            excluded_clause = f" AND b.status NOT IN ({status_placeholders})"
+            params.extend(sorted(excluded_statuses))
+        params.append(limit)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT b.id, b.product_id, b.version_id, b.module_code, b.source, b.title,
+                           b.severity, b.description, b.status, b.assignee, b.related_task_id,
+                           b.requirement_id, b.reproduce_steps, b.evidence, b.duplicate_of_bug_id,
+                           b.created_by, b.created_at, b.updated_at, v.code, v.name
+                    FROM bugs b
+                    LEFT JOIN product_versions v ON v.id = b.version_id
+                    WHERE b.assignee IN ({placeholders}){excluded_clause}
+                    ORDER BY b.created_at DESC, b.id ASC
+                    LIMIT %s
+                    """,
+                    tuple(params),
+                )
+                bugs = []
+                for row in cursor.fetchall():
+                    bug = _bug_from_row(row)
+                    bug["version_code"] = row[18]
+                    bug["version_name"] = row[19]
+                    for optional_key in ("version_code", "version_name"):
+                        if bug[optional_key] is None:
+                            bug.pop(optional_key)
+                    bugs.append(bug)
+                return bugs
+
 
 def _bug_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
     bug = {

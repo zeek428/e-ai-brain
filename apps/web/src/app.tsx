@@ -188,6 +188,11 @@ export const layout = ({ initialState }: { initialState?: InitialState }) => ({
         menu={{
           items: [
             {
+              icon: <UserOutlined aria-hidden="true" />,
+              key: 'workspace',
+              label: '个人工作台',
+            },
+            {
               icon: <QuestionCircleOutlined aria-hidden="true" />,
               key: 'help',
               label: '帮助中心',
@@ -204,6 +209,9 @@ export const layout = ({ initialState }: { initialState?: InitialState }) => ({
             },
           ],
           onClick: ({ key }) => {
+            if (key === 'workspace') {
+              navigateTo('/my/todos');
+            }
             if (key === 'help') {
               navigateTo('/help');
             }

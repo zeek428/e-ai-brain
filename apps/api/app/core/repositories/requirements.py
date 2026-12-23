@@ -1139,6 +1139,76 @@ class RequirementReadRepository:
                     requirements.append(requirement)
                 return requirements
 
+    def list_requirement_summaries_by_assignees(
+        self,
+        *,
+        assignees: list[str],
+        statuses: set[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Requirements assigned to any of the given identity keys (personal workspace)."""
+        if not assignees:
+            return []
+        placeholders = ", ".join(["%s"] * len(assignees))
+        params: list[Any] = list(assignees)
+        status_clause = ""
+        if statuses:
+            status_placeholders = ", ".join(["%s"] * len(statuses))
+            status_clause = f" AND r.status IN ({status_placeholders})"
+            params.extend(sorted(statuses))
+        params.append(limit)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT r.id, r.brain_app_id, r.title, r.product_id, r.version_id,
+                           r.module_code, r.description, r.priority, r.status, r.created_by,
+                           r.approval_comment, r.rejection_reason, r.task_ids,
+                           r.created_at, r.updated_at, p.code, p.name, v.code, v.name,
+                           r.assignee, r.source, r.source_collaboration_run_id,
+                           r.supersedes_requirement_id, r.source_object_type,
+                           r.source_object_id, r.source_adapter_key, r.source_evidence
+                    FROM requirements r
+                    JOIN products p ON p.id = r.product_id
+                    LEFT JOIN product_versions v ON v.id = r.version_id
+                    WHERE r.assignee IN ({placeholders}){status_clause}
+                    ORDER BY r.created_at DESC, r.id ASC
+                    LIMIT %s
+                    """,
+                    tuple(params),
+                )
+                requirements = []
+                for row in cursor.fetchall():
+                    requirement = {
+                        "brain_app_id": row[1] or DEFAULT_BRAIN_APP_ID,
+                        "content": row[6],
+                        "created_at": row[13].isoformat() if row[13] else None,
+                        "created_by": row[9],
+                        "assignee": row[19],
+                        "id": row[0],
+                        "module_code": row[5],
+                        "priority": row[7],
+                        "product_code": row[15],
+                        "product_id": row[3],
+                        "product_name": row[16],
+                        "status": row[8],
+                        "source": row[20] or "business_department",
+                        "source_collaboration_run_id": row[21],
+                        "supersedes_requirement_id": row[22],
+                        "source_object_type": row[23],
+                        "source_object_id": row[24],
+                        "source_adapter_key": row[25],
+                        "source_evidence": row[26] or {},
+                        "task_ids": list(row[12] or []),
+                        "title": row[2],
+                        "updated_at": row[14].isoformat() if row[14] else None,
+                        "version_code": row[17],
+                        "version_id": row[4],
+                        "version_name": row[18],
+                    }
+                    requirements.append(requirement)
+                return requirements
+
     def _load_requirements(self, cursor) -> dict[str, dict[str, Any]]:
         cursor.execute(
             """

@@ -33,6 +33,7 @@ from app.api.routers.git_review import router as git_review_router
 from app.api.routers.knowledge import router as knowledge_router
 from app.api.routers.lifecycle import router as lifecycle_router
 from app.api.routers.model_gateway import router as model_gateway_router
+from app.api.routers.personal_workspace import router as personal_workspace_router
 from app.api.routers.platform import router as platform_router
 from app.api.routers.plugins import router as plugins_router
 from app.api.routers.product_git_repositories import router as product_git_repositories_router
@@ -294,6 +295,7 @@ app.include_router(tasks_router)
 app.include_router(user_insights_router)
 app.include_router(users_router)
 app.include_router(writeback_router)
+app.include_router(personal_workspace_router)
 
 
 @app.middleware("http")

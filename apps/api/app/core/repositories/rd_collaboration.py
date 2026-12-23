@@ -71,6 +71,9 @@ def _row_dict(cursor: Any, row: Sequence[Any] | None) -> dict[str, Any] | None:
     }
 
 
+_PERSONAL_WORK_ITEM_STATUSES = ("waiting_human", "blocked")
+
+
 class RdCollaborationReadRepository(RdCollaborationWriteRepository):
     """Focused PostgreSQL repository for requirement-driven collaboration state."""
 
@@ -937,6 +940,67 @@ class RdCollaborationReadRepository(RdCollaborationWriteRepository):
             filters={"subject_type": subject_type, "subject_id": subject_id},
             order_by=("plan_version", "created_at", "id"),
         )
+
+    def list_decision_requests_all(
+        self,
+        *,
+        status: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """List decision requests across subjects (personal-workspace todos)."""
+        rows = self._list(
+            "decision_requests",
+            filters={"status": status} if status else None,
+            order_by=("created_at", "id"),
+        )
+        return rows[:limit] if limit is not None else rows
+
+    def list_rd_work_items_waiting_for_user(
+        self,
+        *,
+        user_id: str,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Work items in human-attention states bound to the user's active seats."""
+        placeholders = ", ".join(["%s"] * len(_PERSONAL_WORK_ITEM_STATUSES))
+        params: list[Any] = [user_id, user_id, user_id]
+        params.extend(_PERSONAL_WORK_ITEM_STATUSES)
+        params.append(limit)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT w.*
+                    FROM rd_work_items w
+                    WHERE w.status IN ({placeholders})
+                      AND (
+                        EXISTS (
+                          SELECT 1 FROM rd_run_seats s
+                          WHERE s.collaboration_run_id = w.collaboration_run_id
+                            AND s.human_user_id = %s
+                            AND s.status = 'active'
+                        )
+                        OR EXISTS (
+                          SELECT 1 FROM rd_run_seats s
+                          WHERE s.id = w.owner_seat_id AND s.human_user_id = %s
+                            AND s.status = 'active'
+                        )
+                        OR EXISTS (
+                          SELECT 1 FROM rd_run_seats s
+                          WHERE s.id = w.reviewer_seat_id AND s.human_user_id = %s
+                            AND s.status = 'active'
+                        )
+                      )
+                    ORDER BY w.created_at DESC, w.id ASC
+                    LIMIT %s
+                    """,
+                    tuple(params),
+                )
+                return [
+                    row
+                    for item in cursor.fetchall()
+                    if (row := _row_dict(cursor, item)) is not None
+                ]
 
     def get_rd_collaboration_event(self, record_id: str) -> dict[str, Any] | None:
         return self._get("rd_collaboration_events", record_id)
