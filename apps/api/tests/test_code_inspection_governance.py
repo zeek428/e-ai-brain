@@ -18,6 +18,7 @@ from app.services.code_inspections import (
     list_code_inspection_reports_response,
     previous_code_inspection_report,
 )
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -702,7 +703,6 @@ def create_scoped_user(
         headers=headers,
         json={
             "display_name": username,
-            "password": "password123",
             "roles": ["rd_owner"],
             "status": "active",
             "username": username,
@@ -710,6 +710,7 @@ def create_scoped_user(
     )
     assert created.status_code == 200
     user = created.json()["data"]
+    complete_password_setup(client, user["id"], "Password@123")
     scope_response = client.put(
         f"/api/users/{user['id']}/scopes",
         headers=headers,
@@ -724,7 +725,7 @@ def create_scoped_user(
         },
     )
     assert scope_response.status_code == 200
-    return auth_headers(username, "password123")
+    return auth_headers(username, "Password@123")
 
 
 def test_scheduled_repository_inspection_runs_multiple_result_actions(monkeypatch):

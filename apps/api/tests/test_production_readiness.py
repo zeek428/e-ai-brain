@@ -60,7 +60,7 @@ def _successful_http_requests(requests: list[dict]):
             or url.startswith("http://localhost:5173/")
         ):
             return 200, {
-                "raw": "<html><body><div id=\"root\">Enterprise AI Brain</div></body></html>"
+                "raw": "<html><body><div id=\"root\">IT AI Brain</div></body></html>"
             }
         if url.endswith("/api/requirements?page=1&page_size=1"):
             return 200, {

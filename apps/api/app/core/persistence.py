@@ -909,6 +909,8 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
     def count_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -920,6 +922,8 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
         version_id: str | None = None,
     ) -> int:
         return self._bug_read_repository.count_bug_summaries(
+            assignee=assignee,
+            created_by=created_by,
             module=module,
             product_id=product_id,
             product_scope_ids=product_scope_ids,
@@ -934,6 +938,8 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
     def list_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -949,6 +955,8 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
         sort_order: str = "desc",
     ) -> list[dict[str, Any]]:
         return self._bug_read_repository.list_bug_summaries(
+            assignee=assignee,
+            created_by=created_by,
             module=module,
             product_id=product_id,
             product_scope_ids=product_scope_ids,

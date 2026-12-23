@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.deps import CurrentUser, store
+from app.api.deps import CurrentUser, require_permissions, store
 from app.core.trace import envelope, get_trace_id
 from app.services.bug_listing import list_bugs_response
 from app.services.bugs import (
@@ -76,6 +76,8 @@ class BugPromoteAiTaskRequest(BaseModel):
 @router.get("/api/bugs")
 def list_bugs(
     request: Request,
+    assignee: str | None = None,
+    created_by: str | None = None,
     module: str | None = None,
     product_id: str | None = None,
     version_id: str | None = None,
@@ -92,6 +94,8 @@ def list_bugs(
 ) -> dict[str, Any]:
     payload = list_bugs_response(
         current_store=store(request),
+        assignee=assignee,
+        created_by=created_by,
         module=module,
         page=page,
         page_size=page_size,
@@ -109,6 +113,35 @@ def list_bugs(
         version_id=version_id,
     )
     return envelope(payload, get_trace_id(request))
+
+
+@router.get("/api/bugs/assignee-candidates")
+def list_bug_assignee_candidates(
+    request: Request,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_permissions(user, {"bug.read"})
+    list_users = getattr(request.app.state.user_repository, "list_users", None)
+    if not callable(list_users):
+        items: list[dict[str, Any]] = []
+    else:
+        items = [
+            {
+                "display_name": item.get("display_name") or item.get("username") or str(item["id"]),
+                "id": str(item["id"]),
+                "username": item.get("username") or str(item["id"]),
+            }
+            for item in list_users()
+            if item.get("status", "active") == "active"
+        ]
+        items.sort(
+            key=lambda item: (
+                item["display_name"].lower(),
+                item["username"].lower(),
+                item["id"],
+            )
+        )
+    return envelope({"items": items, "total": len(items)}, get_trace_id(request))
 
 
 @router.post("/api/bugs")

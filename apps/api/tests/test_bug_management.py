@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app, settings
 from app.services.object_storage import object_storage
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -418,17 +419,17 @@ def test_viewer_can_read_bugs_but_cannot_mutate_bug_management():
     bug = create_bug(headers, context, source="manual_test")
     unique = uuid4().hex[:8]
     viewer_username = f"viewer-bug-{unique}@example.com"
-    viewer_password = "viewer123"
+    viewer_password = "Viewer@123"
     viewer_user = client.post(
         "/api/users",
         json={
             "display_name": "Viewer Bug Read",
-            "password": viewer_password,
             "roles": ["viewer"],
             "username": viewer_username,
         },
         headers=headers,
     ).json()["data"]
+    complete_password_setup(client, viewer_user["id"], viewer_password)
     scope_response = client.put(
         f"/api/users/{viewer_user['id']}/scopes",
         json={
@@ -487,3 +488,49 @@ def test_viewer_can_read_bugs_but_cannot_mutate_bug_management():
         assert denied_delete.json()["detail"]["code"] == "FORBIDDEN"
     finally:
         client.delete(f"/api/users/{viewer_user['id']}", headers=headers)
+
+
+def test_bug_assignee_candidates_returns_active_system_accounts_only():
+    headers = auth_headers()
+    inactive_user = app.state.user_repository.create_user(
+        display_name="已停用处理人",
+        password="disabled-account-password",
+        roles=["viewer"],
+        status="inactive",
+        username="bug-assignee-inactive@example.com",
+    )
+
+    response = client.get("/api/bugs/assignee-candidates", headers=headers)
+    assert response.status_code == 200
+    items = response.json()["data"]["items"]
+    assert response.json()["data"]["total"] == len(items)
+    assert any(item["id"] == "user_admin" for item in items)
+    assert all(set(item) == {"display_name", "id", "username"} for item in items)
+    assert all(item["id"] != inactive_user["id"] for item in items)
+    assert items == sorted(
+        items,
+        key=lambda item: (item["display_name"].lower(), item["username"].lower(), item["id"]),
+    )
+
+
+def test_bug_list_filters_by_assignee_and_created_by():
+    headers = auth_headers()
+    context = create_product_context(headers)
+    first = create_bug(headers, context, assignee="user_tester", title="已分派给测试")
+    second = create_bug(headers, context, assignee="user_admin", title="已分派给管理员")
+
+    by_assignee = client.get("/api/bugs?assignee=user_tester", headers=headers).json()["data"]
+    assert [item["id"] for item in by_assignee["items"]] == [first["id"]]
+
+    by_created_by = client.get("/api/bugs?created_by=user_admin", headers=headers).json()["data"]
+    assert {item["id"] for item in by_created_by["items"]} == {first["id"], second["id"]}
+
+    combined = client.get(
+        "/api/bugs?assignee=user_tester&created_by=user_admin",
+        headers=headers,
+    ).json()["data"]
+    assert [item["id"] for item in combined["items"]] == [first["id"]]
+
+    unmatched = client.get("/api/bugs?created_by=user_nonexistent", headers=headers).json()["data"]
+    assert unmatched["total"] == 0
+    assert unmatched["items"] == []

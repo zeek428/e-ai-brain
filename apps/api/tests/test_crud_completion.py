@@ -184,7 +184,6 @@ def test_requirements_documents_bugs_and_users_support_update_and_delete():
         "/api/users",
         json={
             "display_name": "CRUD User",
-            "password": "crud-secret",
             "roles": ["viewer"],
             "status": "active",
             "username": "crud_user@example.com",
@@ -198,7 +197,7 @@ def test_requirements_documents_bugs_and_users_support_update_and_delete():
     )
     login = client.post(
         "/api/auth/login",
-        json={"username": "crud_user@example.com", "password": "crud-secret"},
+        json={"username": "crud_user@example.com", "password": "Crud@Secret1"},
     )
     assert login.status_code == 401
 

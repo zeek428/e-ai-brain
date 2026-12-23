@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from tests.requirement_fixtures import seed_accepted_assessment_provenance
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -24,17 +25,17 @@ def test_viewer_can_read_product_management_without_write_permission():
         headers=headers,
     ).json()["data"]
     viewer_username = f"viewer-product-{unique}@example.com"
-    viewer_password = "viewer123"
+    viewer_password = "Viewer@123"
     viewer_user = client.post(
         "/api/users",
         json={
             "display_name": "Viewer Product Read",
-            "password": viewer_password,
             "roles": ["viewer"],
             "username": viewer_username,
         },
         headers=headers,
     ).json()["data"]
+    complete_password_setup(client, viewer_user["id"], viewer_password)
     scope_response = client.put(
         f"/api/users/{viewer_user['id']}/scopes",
         json={
@@ -82,6 +83,61 @@ def test_viewer_can_read_product_management_without_write_permission():
         client.delete(f"/api/users/{viewer_user['id']}", headers=headers)
 
 
+def test_product_owner_candidates_only_include_active_product_owner_users():
+    app.state.store.reset()
+    headers = auth_headers()
+    unique = uuid4().hex[:8]
+    owner_username = f"owner-candidate-{unique}@example.com"
+    owner_password = "Owner@123"
+    viewer_username = f"viewer-candidate-{unique}@example.com"
+    viewer_password = "Viewer@123"
+    owner_user = client.post(
+        "/api/users",
+        json={
+            "display_name": "产品负责人候选",
+            "roles": ["product_owner"],
+            "username": owner_username,
+        },
+        headers=headers,
+    ).json()["data"]
+    complete_password_setup(client, owner_user["id"], owner_password)
+    viewer_user = client.post(
+        "/api/users",
+        json={
+            "display_name": "只读候选",
+            "roles": ["viewer"],
+            "username": viewer_username,
+        },
+        headers=headers,
+    ).json()["data"]
+    complete_password_setup(client, viewer_user["id"], viewer_password)
+    try:
+        response = client.get(
+            "/api/products/owner-candidates",
+            headers=auth_headers(owner_username, owner_password),
+        )
+        assert response.status_code == 200
+        items = response.json()["data"]["items"]
+        ids = {item["id"] for item in items}
+        assert owner_user["id"] in ids
+        assert viewer_user["id"] not in ids
+        assert all(item["display_name"] and item["username"] for item in items)
+
+        client.patch(
+            f"/api/users/{owner_user['id']}",
+            json={"status": "inactive"},
+            headers=headers,
+        )
+        inactive_response = client.get("/api/products/owner-candidates", headers=headers)
+        assert inactive_response.status_code == 200
+        assert owner_user["id"] not in {
+            item["id"] for item in inactive_response.json()["data"]["items"]
+        }
+    finally:
+        client.delete(f"/api/users/{owner_user['id']}", headers=headers)
+        client.delete(f"/api/users/{viewer_user['id']}", headers=headers)
+
+
 def test_product_members_grant_product_scoped_permissions_and_can_be_revoked():
     app.state.store.reset()
     headers = auth_headers()
@@ -97,17 +153,17 @@ def test_product_members_grant_product_scoped_permissions_and_can_be_revoked():
         headers=headers,
     ).json()["data"]
     member_username = f"product-member-{unique}@example.com"
-    member_password = "member123"
+    member_password = "Member@123"
     member_user = client.post(
         "/api/users",
         json={
             "display_name": "Product Member",
-            "password": member_password,
             "roles": ["viewer"],
             "username": member_username,
         },
         headers=headers,
     ).json()["data"]
+    complete_password_setup(client, member_user["id"], member_password)
 
     try:
         updated = client.put(
@@ -179,7 +235,6 @@ def test_product_owner_member_can_manage_members_inside_assigned_product():
         "/api/users",
         json={
             "display_name": "Scoped Product Owner",
-            "password": "owner123",
             "roles": ["viewer"],
             "username": owner_username,
         },
@@ -189,12 +244,13 @@ def test_product_owner_member_can_manage_members_inside_assigned_product():
         "/api/users",
         json={
             "display_name": "Scoped Developer",
-            "password": "developer123",
             "roles": ["viewer"],
             "username": developer_username,
         },
         headers=headers,
     ).json()["data"]
+    complete_password_setup(client, owner_user["id"], "Owner@123")
+    complete_password_setup(client, developer_user["id"], "Developer@123")
 
     try:
         client.put(
@@ -206,7 +262,7 @@ def test_product_owner_member_can_manage_members_inside_assigned_product():
             },
             headers=headers,
         )
-        owner_headers = auth_headers(owner_username, "owner123")
+        owner_headers = auth_headers(owner_username, "Owner@123")
         empty_candidates = client.get(
             f"/api/products/{product['id']}/member-candidates",
             headers=owner_headers,
@@ -340,7 +396,6 @@ def test_product_member_permissions_are_limited_to_assigned_product_business_dat
         "/api/users",
         json={
             "display_name": "Scoped Owner",
-            "password": "owner123",
             "roles": ["viewer"],
             "username": owner_username,
         },
@@ -350,12 +405,13 @@ def test_product_member_permissions_are_limited_to_assigned_product_business_dat
         "/api/users",
         json={
             "display_name": "Scoped Developer",
-            "password": "developer123",
             "roles": ["viewer"],
             "username": developer_username,
         },
         headers=headers,
     ).json()["data"]
+    complete_password_setup(client, owner_user["id"], "Owner@123")
+    complete_password_setup(client, developer_user["id"], "Developer@123")
 
     try:
         client.put(
@@ -368,8 +424,8 @@ def test_product_member_permissions_are_limited_to_assigned_product_business_dat
             },
             headers=headers,
         )
-        owner_headers = auth_headers(owner_username, "owner123")
-        developer_headers = auth_headers(developer_username, "developer123")
+        owner_headers = auth_headers(owner_username, "Owner@123")
+        developer_headers = auth_headers(developer_username, "Developer@123")
 
         allowed_requirement = client.get(
             f"/api/requirements/{requirement['id']}",
@@ -484,10 +540,10 @@ def test_product_config_supports_list_patch_and_active_filters():
 
     patched_product = client.patch(
         f"/api/products/{product['id']}",
-        json={"name": "Enterprise AI Brain", "status": "active"},
+        json={"name": "IT AI Brain", "status": "active"},
         headers=headers,
     ).json()["data"]
-    assert patched_product["name"] == "Enterprise AI Brain"
+    assert patched_product["name"] == "IT AI Brain"
     assert patched_product["display_order"] == 100
 
     version = client.post(

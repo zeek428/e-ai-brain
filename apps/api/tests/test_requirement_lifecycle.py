@@ -3,6 +3,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -54,7 +55,6 @@ def test_viewer_cannot_mutate_requirement_management():
         "/api/users",
         json={
             "display_name": "Requirement Viewer",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": viewer_username,
@@ -62,7 +62,8 @@ def test_viewer_cannot_mutate_requirement_management():
         headers=headers,
     )
     assert created_viewer.status_code == 200, created_viewer.text
-    viewer_headers = auth_headers(viewer_username, "password123")
+    complete_password_setup(client, created_viewer.json()["data"]["id"], "Password@123")
+    viewer_headers = auth_headers(viewer_username, "Password@123")
 
     mutation_attempts = [
         (

@@ -454,7 +454,7 @@ def test_dingtalk_only_user_sets_local_password_before_unbind():
 
         password_setup = client.patch(
             "/api/auth/profile",
-            json={"new_password": "local-sso-secret"},
+            json={"new_password": "Local@SsoSecret1"},
             headers=headers,
         )
         assert password_setup.status_code == 200
@@ -465,7 +465,7 @@ def test_dingtalk_only_user_sets_local_password_before_unbind():
 
         local_login = client.post(
             "/api/auth/login",
-            json={"password": "local-sso-secret", "username": "zhangsan@example.com"},
+            json={"password": "Local@SsoSecret1", "username": "zhangsan@example.com"},
         )
         assert local_login.status_code == 200
     finally:
@@ -629,7 +629,7 @@ def test_current_user_profile_updates_contact_password_and_binding_status():
             json={
                 "current_password": "admin123",
                 "email": "admin.renamed@example.com",
-                "new_password": "new-admin-secret",
+                "new_password": "New@AdminSecret1",
             },
             headers=headers,
         )
@@ -647,7 +647,7 @@ def test_current_user_profile_updates_contact_password_and_binding_status():
         new_login = client.post(
             "/api/auth/login",
             json={
-                "password": "new-admin-secret",
+                "password": "New@AdminSecret1",
                 "username": "admin.renamed@example.com",
             },
         )
@@ -661,7 +661,7 @@ def test_current_user_profile_updates_contact_password_and_binding_status():
         assert profile_events[-1]["payload"] == {
             "changed_fields": ["email", "password"]
         }
-        assert "new-admin-secret" not in str(profile_events)
+        assert "New@AdminSecret1" not in str(profile_events)
     finally:
         restore()
 

@@ -8,6 +8,7 @@ import app.services.model_gateway as model_gateway_service
 from app.main import app
 from app.services.knowledge_deposits import knowledge_deposit_list_response
 from tests.requirement_fixtures import seed_accepted_assessment_provenance
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -186,18 +187,18 @@ def test_knowledge_search_returns_permission_filtered_chunks_and_reindexes_on_up
     admin_headers = auth_headers()
     reviewer_headers = auth_headers("reviewer@example.com", "reviewer123")
     viewer_username = "chunk-viewer@example.com"
-    client.post(
+    created_viewer = client.post(
         "/api/users",
         json={
             "display_name": "Chunk Viewer",
-            "password": "viewer123",
             "roles": ["viewer"],
             "status": "active",
             "username": viewer_username,
         },
         headers=admin_headers,
     )
-    viewer_headers = auth_headers(viewer_username, "viewer123")
+    complete_password_setup(client, created_viewer.json()["data"]["id"], "Viewer@123")
+    viewer_headers = auth_headers(viewer_username, "Viewer@123")
 
     document = client.post(
         "/api/knowledge/documents",

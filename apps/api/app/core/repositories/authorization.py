@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.core.authorization import AuthorizationSnapshot
 from app.core.db import DatabaseConnectionPool
+from app.core.repositories import authorization_role_membership as _role_membership
 from app.core.repositories.authorization_defaults import (
     COMPATIBILITY_MENU_RESOURCES,
     COMPATIBILITY_ROLE_MENU_GRANTS,
@@ -58,8 +59,7 @@ PRODUCT_MEMBER_ROLES = set(PRODUCT_MEMBER_ROLE_LABELS)
 PRODUCT_MEMBER_SCOPE_TYPES = {"product"}
 PRODUCT_MEMBER_STATUSES = {"active", "inactive"}
 
-
-class CompatibilityAuthorizationRepository:
+class CompatibilityAuthorizationRepository(_role_membership.RoleMembershipMixin):
     def __init__(self) -> None:
         self._roles = {
             role["code"]: self._normalize_role(role, is_system=True)
@@ -1090,8 +1090,9 @@ class CompatibilityAuthorizationRepository:
             }
         )
 
-
-class PostgresAuthorizationRepository(CompatibilityAuthorizationRepository):
+class PostgresAuthorizationRepository(
+    _role_membership.PostgresRoleMembershipMixin, CompatibilityAuthorizationRepository
+):
     def __init__(self, database_url: str, *, pool_max_size: int = 5) -> None:
         super().__init__()
         self.database_url = database_url
@@ -2695,7 +2696,7 @@ class PostgresAuthorizationRepository(CompatibilityAuthorizationRepository):
         self,
         cursor,
         *,
-        role_id: str,
+        role_id: str | None,
         event_type: str,
         audit_event_type: str,
         before_payload: dict[str, Any],

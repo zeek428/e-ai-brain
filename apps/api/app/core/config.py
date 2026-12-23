@@ -73,6 +73,10 @@ class Settings:
         self.login_challenge_ttl_seconds = int(
             os.getenv("LOGIN_CHALLENGE_TTL_SECONDS", "300"),
         )
+        self.password_setup_token_ttl_seconds = int(
+            os.getenv("PASSWORD_SETUP_TOKEN_TTL_SECONDS", str(72 * 3600)),
+        )
+        self.frontend_base_url = os.getenv("FRONTEND_BASE_URL", "")
         self.database_url = os.getenv(
             "DATABASE_URL",
             "postgresql://ai_brain:password@localhost:5432/ai_brain",

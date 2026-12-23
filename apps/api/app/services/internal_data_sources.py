@@ -505,6 +505,8 @@ def _bug_rows(
     def fetch_page(page: int, page_size: int) -> dict[str, Any]:
         return list_bugs_response(
             current_store=current_store,
+            assignee=filters.get("assignee"),
+            created_by=filters.get("created_by"),
             module=filters.get("module_code"),
             page=page,
             page_size=page_size,

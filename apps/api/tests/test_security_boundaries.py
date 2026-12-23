@@ -8,6 +8,7 @@ from app.core.security import hash_password
 from app.core.users import MemoryUserRepository
 from app.main import app, settings
 from tests.requirement_fixtures import seed_accepted_assessment_provenance
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -99,7 +100,6 @@ def create_scoped_test_owner(headers: dict[str, str], *, product_id: str) -> dic
         "/api/users",
         json={
             "display_name": f"Scheduled Scope {suffix}",
-            "password": "password123",
             "roles": ["test_owner"],
             "status": "active",
             "username": username,
@@ -108,6 +108,7 @@ def create_scoped_test_owner(headers: dict[str, str], *, product_id: str) -> dic
     )
     assert created.status_code == 200, created.text
     user = created.json()["data"]
+    complete_password_setup(client, user["id"], "Password@123")
     scoped = client.put(
         f"/api/users/{user['id']}/scopes",
         json={
@@ -122,7 +123,7 @@ def create_scoped_test_owner(headers: dict[str, str], *, product_id: str) -> dic
         headers=headers,
     )
     assert scoped.status_code == 200, scoped.text
-    return auth_headers(username, "password123")
+    return auth_headers(username, "Password@123")
 
 
 def create_scoped_role_user(
@@ -137,7 +138,6 @@ def create_scoped_role_user(
         "/api/users",
         json={
             "display_name": f"{role_code} Scope {suffix}",
-            "password": "password123",
             "roles": [role_code],
             "status": "active",
             "username": username,
@@ -146,6 +146,7 @@ def create_scoped_role_user(
     )
     assert created.status_code == 200, created.text
     user = created.json()["data"]
+    complete_password_setup(client, user["id"], "Password@123")
     scoped = client.put(
         f"/api/users/{user['id']}/scopes",
         json={
@@ -160,7 +161,7 @@ def create_scoped_role_user(
         headers=headers,
     )
     assert scoped.status_code == 200, scoped.text
-    return auth_headers(username, "password123")
+    return auth_headers(username, "Password@123")
 
 
 def create_scoped_permission_user_for_scope(
@@ -191,7 +192,6 @@ def create_scoped_permission_user_for_scope(
         "/api/users",
         json={
             "display_name": role_prefix.replace("_", " ").title(),
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": username,
@@ -200,6 +200,7 @@ def create_scoped_permission_user_for_scope(
     )
     assert created.status_code == 200, created.text
     user = created.json()["data"]
+    complete_password_setup(client, user["id"], "Password@123")
     assigned = client.put(
         f"/api/users/{user['id']}/roles",
         json={"role_codes": [role_code]},
@@ -220,7 +221,7 @@ def create_scoped_permission_user_for_scope(
         headers=headers,
     )
     assert scoped.status_code == 200, scoped.text
-    return auth_headers(username, "password123")
+    return auth_headers(username, "Password@123")
 
 
 def create_scoped_permission_user(
@@ -700,7 +701,6 @@ def test_knowledge_deposit_review_uses_permission_point_not_role_name():
         "/api/users",
         json={
             "display_name": "Knowledge Deposit Decider",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": username,
@@ -709,6 +709,7 @@ def test_knowledge_deposit_review_uses_permission_point_not_role_name():
     )
     assert created_user.status_code == 200, created_user.text
     user_id = created_user.json()["data"]["id"]
+    complete_password_setup(client, user_id, "Password@123")
     assigned = client.put(
         f"/api/users/{user_id}/roles",
         json={"role_codes": [role_code]},
@@ -719,7 +720,6 @@ def test_knowledge_deposit_review_uses_permission_point_not_role_name():
         "/api/users",
         json={
             "display_name": "Knowledge Deposit Viewer",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": viewer_username,
@@ -727,17 +727,18 @@ def test_knowledge_deposit_review_uses_permission_point_not_role_name():
         headers=admin_headers,
     )
     assert viewer_user.status_code == 200, viewer_user.text
+    complete_password_setup(client, viewer_user.json()["data"]["id"], "Password@123")
 
     viewer_response = client.get(
         "/api/knowledge/deposits?page=1&page_size=10",
-        headers=auth_headers(viewer_username, "password123"),
+        headers=auth_headers(viewer_username, "Password@123"),
     )
     assert viewer_response.status_code == 403
     assert viewer_response.json()["detail"]["code"] == "FORBIDDEN"
 
     decider_response = client.get(
         "/api/knowledge/deposits?page=1&page_size=10",
-        headers=auth_headers(username, "password123"),
+        headers=auth_headers(username, "Password@123"),
     )
     assert decider_response.status_code == 200, decider_response.text
     assert "items" in decider_response.json()["data"]
@@ -1093,7 +1094,6 @@ def test_product_git_repository_routes_use_permissions_and_product_scope():
         "/api/users",
         json={
             "display_name": "Product Repo Operator",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": username,
@@ -1102,6 +1102,7 @@ def test_product_git_repository_routes_use_permissions_and_product_scope():
     )
     assert created_user.status_code == 200, created_user.text
     user_id = created_user.json()["data"]["id"]
+    complete_password_setup(client, user_id, "Password@123")
     assigned = client.put(
         f"/api/users/{user_id}/roles",
         json={"role_codes": [role_code]},
@@ -1122,7 +1123,7 @@ def test_product_git_repository_routes_use_permissions_and_product_scope():
         headers=admin_headers,
     )
     assert scoped.status_code == 200, scoped.text
-    scoped_headers = auth_headers(username, "password123")
+    scoped_headers = auth_headers(username, "Password@123")
 
     visible_repositories = client.get(
         f"/api/products/{product_a['id']}/git-repositories",
@@ -1234,7 +1235,6 @@ def test_related_system_routes_use_permissions_and_product_scope():
         "/api/users",
         json={
             "display_name": "Related System Operator",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": username,
@@ -1243,6 +1243,7 @@ def test_related_system_routes_use_permissions_and_product_scope():
     )
     assert created_user.status_code == 200, created_user.text
     user_id = created_user.json()["data"]["id"]
+    complete_password_setup(client, user_id, "Password@123")
     assigned = client.put(
         f"/api/users/{user_id}/roles",
         json={"role_codes": [role_code]},
@@ -1263,7 +1264,7 @@ def test_related_system_routes_use_permissions_and_product_scope():
         headers=admin_headers,
     )
     assert scoped.status_code == 200, scoped.text
-    scoped_headers = auth_headers(username, "password123")
+    scoped_headers = auth_headers(username, "Password@123")
 
     visible_systems = client.get(
         f"/api/system/related-systems?product_id={product_a['id']}",
@@ -1385,7 +1386,6 @@ def test_product_module_routes_use_permissions_and_product_scope():
         "/api/users",
         json={
             "display_name": "Product Module Operator",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": username,
@@ -1394,6 +1394,7 @@ def test_product_module_routes_use_permissions_and_product_scope():
     )
     assert created_user.status_code == 200, created_user.text
     user_id = created_user.json()["data"]["id"]
+    complete_password_setup(client, user_id, "Password@123")
     assigned = client.put(
         f"/api/users/{user_id}/roles",
         json={"role_codes": [role_code]},
@@ -1414,7 +1415,7 @@ def test_product_module_routes_use_permissions_and_product_scope():
         headers=admin_headers,
     )
     assert scoped.status_code == 200, scoped.text
-    scoped_headers = auth_headers(username, "password123")
+    scoped_headers = auth_headers(username, "Password@123")
 
     visible_modules = client.get(
         f"/api/products/{product_a['id']}/modules",
@@ -1894,7 +1895,6 @@ def test_operational_config_lists_require_permissions_and_scheduled_jobs_filter_
         "/api/users",
         json={
             "display_name": "Runner Task Scope Operator",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": username,
@@ -1903,6 +1903,7 @@ def test_operational_config_lists_require_permissions_and_scheduled_jobs_filter_
     )
     assert created_user.status_code == 200, created_user.text
     user_id = created_user.json()["data"]["id"]
+    complete_password_setup(client, user_id, "Password@123")
     assigned = client.put(
         f"/api/users/{user_id}/roles",
         json={"role_codes": [role_code]},
@@ -1923,7 +1924,7 @@ def test_operational_config_lists_require_permissions_and_scheduled_jobs_filter_
         headers=admin_headers,
     )
     assert scoped.status_code == 200, scoped.text
-    scoped_plugin_headers = auth_headers(username, "password123")
+    scoped_plugin_headers = auth_headers(username, "Password@123")
     scoped_tasks = client.get(
         "/api/system/ai-executor-tasks?page=1&page_size=20",
         headers=scoped_plugin_headers,
@@ -2141,7 +2142,7 @@ def test_seeded_username_can_login_with_real_non_default_password():
             "admin@example.com": {
                 "display_name": "Real Admin",
                 "id": "user_admin",
-                "password_hash": hash_password("real-admin-secret", salt="real-admin-salt"),
+                "password_hash": hash_password("Real@AdminSecret1", salt="real-admin-salt"),
                 "password_login_enabled": True,
                 "roles": ["admin"],
                 "status": "active",
@@ -2156,7 +2157,7 @@ def test_seeded_username_can_login_with_real_non_default_password():
         )
         real_password = client.post(
             "/api/auth/login",
-            json={"username": "admin@example.com", "password": "real-admin-secret"},
+            json={"username": "admin@example.com", "password": "Real@AdminSecret1"},
         )
     finally:
         settings.app_env = original_env

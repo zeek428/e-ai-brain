@@ -8,6 +8,7 @@ from app.core.repositories.rd_collaboration_work_writes import RdCollaborationWo
 from app.main import app
 from app.services.rd_ai_employees import qualify_ai_actor, validate_ai_actor_selector
 from app.services.rd_role_definitions import qualify_human_actor, validate_human_actor_selector
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -85,15 +86,15 @@ def test_rd_organization_catalog_requires_its_own_manage_permission():
         headers=admin_headers,
         json={
             "display_name": "R&D Organization Viewer",
-            "password": "viewer123",
             "roles": ["viewer"],
             "username": username,
         },
     ).json()["data"]
+    complete_password_setup(client, user["id"], "Viewer@123")
     try:
         response = client.post(
             "/api/delivery/rd-ai-employees",
-            headers=auth_headers(username, "viewer123"),
+            headers=auth_headers(username, "Viewer@123"),
             json=ai_employee_payload(),
         )
         assert response.status_code == 403

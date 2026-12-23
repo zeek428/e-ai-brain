@@ -46,7 +46,7 @@ VALID_SCOPE_ACCESS_LEVELS = {"admin", "read", "write"}
 COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
     {
         "code": "workspace.dashboard",
-        "name": "团队看板",
+        "name": "产品看板",
         "path": "/welcome",
         "parent_code": None,
         "menu_type": "page",
@@ -206,7 +206,7 @@ COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
     },
     {
         "code": "governance",
-        "name": "运营治理",
+        "name": "运维治理",
         "path": "/governance",
         "parent_code": None,
         "menu_type": "group",

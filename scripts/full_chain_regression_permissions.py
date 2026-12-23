@@ -277,7 +277,6 @@ def validate_permission_visibility_quick_regression(
         "/api/users",
         {
             "display_name": f"权限诊断用户 {slug}",
-            "password": "diagnostic123",
             "roles": ["viewer"],
             "status": "active",
             "username": f"permission-visibility-{slug}@example.com",

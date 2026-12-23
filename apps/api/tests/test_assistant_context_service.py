@@ -109,7 +109,7 @@ def test_assistant_system_context_is_product_scoped_and_includes_delivery_signal
             "product_001": {
                 "code": "AI-BRAIN",
                 "id": "product_001",
-                "name": "Enterprise AI Brain",
+                "name": "IT AI Brain",
                 "status": "active",
             },
             "product_002": {
@@ -153,7 +153,7 @@ def test_assistant_system_context_is_product_scoped_and_includes_delivery_signal
         {
             "code": "AI-BRAIN",
             "id": "product_001",
-            "name": "Enterprise AI Brain",
+            "name": "IT AI Brain",
             "status": "active",
         }
     ]

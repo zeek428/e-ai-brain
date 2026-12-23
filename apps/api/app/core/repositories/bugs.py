@@ -167,6 +167,8 @@ class BugReadRepository:
     def _bug_summary_where(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -179,6 +181,12 @@ class BugReadRepository:
     ) -> tuple[str, list[Any]]:
         where_clauses: list[str] = []
         params: list[Any] = []
+        if assignee is not None:
+            where_clauses.append("b.assignee = %s")
+            params.append(assignee)
+        if created_by is not None:
+            where_clauses.append("b.created_by = %s")
+            params.append(created_by)
         if module is not None:
             where_clauses.append("b.module_code ILIKE %s")
             params.append(f"%{module}%")
@@ -217,6 +225,8 @@ class BugReadRepository:
     def count_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -228,6 +238,8 @@ class BugReadRepository:
         version_id: str | None = None,
     ) -> int:
         where_clause, params = self._bug_summary_where(
+            assignee=assignee,
+            created_by=created_by,
             module=module,
             product_id=product_id,
             product_scope_ids=product_scope_ids,
@@ -255,6 +267,8 @@ class BugReadRepository:
     def list_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -270,6 +284,8 @@ class BugReadRepository:
         sort_order: str = "desc",
     ) -> list[dict[str, Any]]:
         where_clause, params = self._bug_summary_where(
+            assignee=assignee,
+            created_by=created_by,
             module=module,
             product_id=product_id,
             product_scope_ids=product_scope_ids,
@@ -283,6 +299,7 @@ class BugReadRepository:
         sort_columns = {
             "assignee": "b.assignee",
             "created_at": "b.created_at",
+            "created_by": "b.created_by",
             "id": "b.id",
             "module_code": "b.module_code",
             "severity": "b.severity",

@@ -947,6 +947,8 @@ class BugRepository(Protocol):
     def count_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         severity: str | None = None,
@@ -960,6 +962,8 @@ class BugRepository(Protocol):
     def list_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         severity: str | None = None,

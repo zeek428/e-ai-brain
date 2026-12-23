@@ -24,6 +24,7 @@ from app.services.rd_scope_changes import (
     apply_scope_change_decision,
     create_scope_change_request,
 )
+from tests.user_invitation_helpers import complete_password_setup
 
 
 def test_plan_validation_rejects_cycles_before_any_work_item_is_persisted() -> None:
@@ -718,7 +719,6 @@ def test_collaboration_routes_enforce_aggregate_product_scope() -> None:
         headers=admin_headers,
         json={
             "username": "collaboration-scope@example.com",
-            "password": "scope123",
             "display_name": "Scoped developer",
             "roles": ["developer"],
         },
@@ -732,9 +732,10 @@ def test_collaboration_routes_enforce_aggregate_product_scope() -> None:
             ]
         },
     )
+    complete_password_setup(client, created["id"], "Scope@123")
     scoped_login = client.post(
         "/api/auth/login",
-        json={"username": "collaboration-scope@example.com", "password": "scope123"},
+        json={"username": "collaboration-scope@example.com", "password": "Scope@123"},
     )
     scoped_headers = {"Authorization": f"Bearer {scoped_login.json()['data']['access_token']}"}
     app.state.store.rd_collaboration_runs["run-cross-product"] = {

@@ -1,7 +1,7 @@
 [project]
 name = "ai-brain-api"
 version = "0.1.0"
-description = "FastAPI backend for Enterprise AI Brain"
+description = "FastAPI backend for IT AI Brain"
 requires-python = ">=3.11"
 dependencies = [
   "cryptography>=49.0.0",

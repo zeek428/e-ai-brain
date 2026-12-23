@@ -668,7 +668,6 @@ def test_role_catalog_defines_supported_mvp_roles():
         json={
             "username": "bad-role@example.com",
             "display_name": "Bad Role",
-            "password": "password123",
             "roles": ["viewer", "undefined_role"],
             "status": "active",
         },
@@ -682,7 +681,6 @@ def test_role_catalog_defines_supported_mvp_roles():
         json={
             "username": "duplicate-role@example.com",
             "display_name": "Duplicate Role",
-            "password": "password123",
             "roles": ["viewer", "viewer"],
             "status": "active",
         },
@@ -743,7 +741,6 @@ def test_user_list_supports_server_pagination_sort_filters_and_observability():
             headers=headers,
             json={
                 "display_name": display_name,
-                "password": "password123",
                 "roles": ["viewer"],
                 "status": status,
                 "username": username,
