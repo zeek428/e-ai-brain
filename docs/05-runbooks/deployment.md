@@ -171,6 +171,28 @@ curl -X POST http://localhost:8000/api/devops/gitlab/merge-requests/<repository_
 
 上述检查不得在 GitLab MR 中新增评论、改变审批状态、request changes、合并状态或分支。
 
+## 部署后数据清理：仅保留指定产品
+
+部署环境里如残留全链路回归 / smoke / dashboard 回归等测试产品，可用 `scripts/cleanup_nonkeep_products.py` 只保留正式产品：
+
+- 保留产品默认是 `E-AI-Brain-Produce`、`AI-BRAIN`、`zuiqingfeng`，可用 `--keep-product-code` 覆盖。
+- 删除范围：被保留产品之外的产品及其版本、模块、仓库、分支配置、需求、AI 任务、评审、Bug、MR 快照、评审报告、代码巡检、任务沉淀的知识文档、研发协同运行与工作项、执行策略与快照、评估、决策请求、助手会话、看板快照、部署方案、协作检查点、幂等记录和审计事件。
+- 不删除：任务中心（`scheduled_jobs` / `scheduled_job_runs` / 插件调用日志 / 不挂被删研发任务的执行器任务）、系统管理（用户、角色、菜单、权限、系统设置、模型网关、插件、Runner、集成），以及用户洞察（`user_feedback`）全部保留；被删产品的用户反馈会改挂到 `--feedback-target-product`（默认 `E-AI-Brain-Produce`）并清空原需求关联。
+- `scheduled_jobs.product_id` 因外键 `SET NULL` 变为空（任务中心数据不删），清理后可在任务中心按需禁用这些历史全链路巡检作业。
+
+执行分两步，`plan` 只读（在事务内计算后回滚），`execute` 前默认用 `pg_dump` 备份，失败即回滚：
+
+```bash
+# 1) 先预览将删除/改挂的行数（不改数据）
+apps/api/.venv/bin/python scripts/cleanup_nonkeep_products.py plan
+
+# 2) 确认后执行并自动备份（备份写到 backups/ai_brain_before_cleanup_<timestamp>.dump）
+apps/api/.venv/bin/python scripts/cleanup_nonkeep_products.py execute \
+  --database-url postgresql://ai_brain:ai_brain_password@127.0.0.1:5432/ai_brain
+```
+
+参数说明：`--keep-product-code` 可重复指定要保留的产品编码；`--feedback-target-product` 指定用户洞察的接收产品（默认 `E-AI-Brain-Produce`）；`--no-backup` 跳过备份；`--json` 输出机器可读结果。清理引擎 SQL 位于 `scripts/sql/cleanup_nonkeep_products.sql`，在单个事务内执行：临时关闭 7 张协作事实表的不可变触发器并在同一事务内恢复，任何删除失败或保留数据仍被引用时整体回滚（退出码 2 表示 `cleanup_refused`）。脚本可重复执行，已清理过的环境 `plan` 全部为 0。
+
 ## 回滚方案
 
 本地或 v1 演示环境回滚以停止当前栈、恢复上一版本镜像或代码为主。
