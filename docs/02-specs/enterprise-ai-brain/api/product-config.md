@@ -8,6 +8,7 @@
 
 ```http
 GET /api/products?active_only=true
+GET /api/products/owner-candidates
 GET /api/products/{product_id}/members
 GET /api/products/{product_id}/member-candidates
 GET /api/products/{product_id}/versions?active_only=true
@@ -17,6 +18,8 @@ GET /api/products/{product_id}/git-repositories?active_only=true
 
 产品列表主表还支持 `code/name/owner_team/status/page/page_size/sort_by/sort_order`；响应行包含
 `current_version_code`、`current_version_name` 和 `module_count`，由服务端聚合产品版本与模块结构表，前端产品列表不得再为主表展示额外拉取全量版本或模块列表。
+
+`GET /api/products/owner-candidates` 要求 `product.read`，返回系统角色包含 `product_owner` 且状态为 `active` 的用户列表（`id`、`display_name`、`username`），供新增/编辑产品以及产品配置中的模块、相关系统选择「负责人」；`owner_team` 字段保留为文本存储，界面以负责人姓名写入并兼容历史团队名数据。
 
 维护接口：
 

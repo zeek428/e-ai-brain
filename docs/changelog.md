@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Changed
+- 角色管理支持查看与分配角色占用用户：角色列表只返回 `active_user_count`（不展开用户明细），操作列新增「分配用户 (N)」入口进入独立页面 `/system/roles/{role_id}/users`，该页分页展示占用用户、支持按名称/账号搜索、批量分配系统启用账号到角色或移除用户；新增 `GET/POST /api/system/roles/{role_id}/users` 与 `POST /api/system/roles/{role_id}/users/remove`（分配需角色启用且可分配、仅可选择启用账号，分配保留用户既有其他角色并受最后一个管理员保护，写入 `user.roles_updated` 审计）；删除被占用角色时 `409 ROLE_IN_USE` 响应附带具体占用用户名。同步更新 API 规格、帮助中心与截图。
+- 角色管理支持删除自定义角色：新增 `DELETE /api/system/roles/{role_id}`，系统预置角色返回 `SYSTEM_ROLE_PROTECTED`，仍被 active 用户占用的角色返回 `ROLE_IN_USE`；删除时清理角色权限、菜单和范围授权并写入 `role.deleted` 角色变更事件与 `system.role.deleted` 审计。角色管理页操作列增加「删除」入口（系统角色禁用），系统角色只能停用/启用。同步更新 API 规格与帮助中心。
+- 角色管理页改为多页签布局：默认首页签「角色定义」承载角色查询与列表（新增、编辑、复制、角色配置、范围、启停、详情），第二个页签「角色权限与范围预览」承载范围覆盖预览与权限审计矩阵，第三个页签「用户权限诊断」承载用户权限诊断表单与结果；支持 `/system/roles?tab=preview`、`/system/roles?tab=diagnostics` 直达对应页签，面包屑统一由页面容器渲染为「系统管理 / 角色管理」。帮助中心与角色管理截图同步更新。
+- 用户管理新增用户改为邮箱邀请流程：登录账号必须是有效邮箱，管理员不再在后台显式设置密码（创建请求携带 `password` 或编辑接口提交 `password` 均返回 `VALIDATION_ERROR`）；用户创建后本地密码默认关闭，系统按系统设置中的 SMTP 配置发送一次性设置密码链接（默认 72 小时有效），用户通过新增的公开页面 `/set-password` 设置密码并自动登录。新增 `POST /api/auth/password-setup/validate`、`POST /api/auth/password-setup/complete`、`POST /api/users/{user_id}/resend-invitation` 与迁移 `131_auth_password_setup_tokens.sql`；用户列表对未配置密码用户提供「重发邀请」入口。邀请邮件改为 `multipart/alternative`（纯文本 + HTML）：HTML 部分带可点击的「设置登录密码」按钮和完整链接，避免部分邮件客户端只显示纯文本而无法点击跳转。登录密码强度规则统一为：至少 8 位，且必须同时包含英文大写字母、英文小写字母、数字和特殊字符；适用于邮件设置密码与个人中心修改密码，不满足时返回 `400 PASSWORD_POLICY_VIOLATION` 并在前端表单即时提示，既有账号和历史密码不受影响。
+- 用户忘记密码支持由管理员发起重置：`POST /api/users/{user_id}/reset-password` 向已配置本地密码的用户发送「重置登录密码」邮件（`purpose=password_reset` 令牌），用户通过同一 `/set-password` 页面设置新密码并自动登录；重置前旧密码仍可登录，重置完成后旧密码失效；`/api/auth/password-setup/validate` 返回 `purpose` 供页面区分文案；用户管理列表对已配置密码用户显示「重置密码」操作，登录页增加忘记密码指引；审计事件为 `user.password_reset_requested` 与 `auth.password_reset.completed`。现有用户账号、密码与钉钉登录方式保持不变。帮助中心与用户手册同步更新。
+- Bug 管理列表新增「登记人」列并排在「状态」之后（列顺序：Bug 编号、Bug 标题、严重级别、状态、登记人、处理人、所属模块、迭代版本、来源、创建时间、操作），常规屏幕下无需横向滚动即可看到；查询区新增「处理人」「登记人」系统账号下拉筛选：`GET /api/bugs` 支持 `assignee`、`created_by` 精确筛选与 `created_by` 排序，前后端按系统账号显示名称与登录账号展示；历史自由文本处理人值仍原样保留。帮助中心与截图同步更新。
+- Bug 管理的「处理人」由手工输入改为从系统启用账号中选择：登记、编辑与批量处理弹窗统一使用可搜索下拉，提交系统账号 ID；列表按账号显示名称与登录账号展示，并按 `bug.read` 权限提供只读候选接口 `GET /api/bugs/assignee-candidates`。历史手工填写的处理人值仍原样保留与显示。帮助中心同步更新。
+- 平台品牌名由 `Enterprise AI Brain` 全局统一为 `IT AI Brain`：覆盖 Web shell 标题、菜单页脚、登录页与钉钉回调页标题、FastAPI 文档标题、代码评审报告署名、生产就绪 HTML 校验、全链路冒烟检查、相关测试夹具及项目文档正文；历史变更日志与版本历史原文、`docs/01-prd/enterprise-ai-brain` 等目录路径保持不变。
+
 ### Added
 - 验收计划用例现支持冻结的 `file_contains` 独立验证配置：仅允许受限工作区相对路径和必含文本；质量门禁在启动时冻结计划、用例指纹和编码 local commit，验证 Runner 从该提交的 Git blob 验证（脏工作树、缺失/超限 blob 均失败），并用 Ed25519 证明绑定完整结果摘要。服务端仅接收当前门禁、冻结指纹与 Commit 均匹配的 `runner://` 证据；替代计划、历史门禁和未提交文件不能解锁在途门禁。验收证据、门禁、检查和审计改为单一事务提交，并以门禁与用例唯一索引/稳定记录 ID 防止重试重复。未映射、无证据或验证失败仍会阻断协作，不会由 E2E 脚本预填通过结果。安装包也通过 Git 解析 linked worktree 的共享元数据目录，避免 Codex 因 `.git/index.lock` 无权限而失败。
 - 研发协同工作项列表新增产品范围保护且有界的 `attempt_history` 安全投影，用于验证质量返工、取消恢复、Runner 超时人工恢复和高风险派发：最多返回最近 20 次不可变 attempt 序号/状态、同产品范围内服务端唯一关联的编码 Runner 状态、workspace SHA-256 指纹、安全失败码、返工计数、时间戳和持久化迟到围栏摘要；读取时严格移除内部 attempt ID、租约、Token/Hash、执行器/员工、幂等键、原始路径和 payload、Runner 配置/日志/结果、Provider 回调及事件正文。真实质量场景从故障前任务输入交给独立 Gate 判定；取消恢复等待 Runner 终态和服务端 fence；超时场景以乐观锁临时收紧统一策略，评估冻结快照后 `finally` 恢复完整原策略并记录三个版本，恢复异常先清理再失败关闭。真实恢复场景仍保持显式 opt-in，不加入默认或快速回归，也不触发部署。

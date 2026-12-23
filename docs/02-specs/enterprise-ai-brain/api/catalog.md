@@ -20,8 +20,10 @@
 | Auth | POST | `/api/auth/logout` | 前端退出登录辅助接口。 |
 | Auth | GET | `/api/auth/roles` | 查询 MVP 可分配用户角色目录。 |
 | User | GET | `/api/users` | 用户管理列表；要求 `system.users.manage`，支持服务端分页、筛选、排序和查询性能观测。 |
-| User | POST | `/api/users` | 创建用户；要求 `system.users.manage`，角色必须来自可分配角色目录。 |
-| User | PATCH | `/api/users/{user_id}` | 更新用户姓名、角色、状态或密码；要求 `system.users.manage`。 |
+| User | POST | `/api/users` | 创建用户；要求 `system.users.manage`，登录账号必须是邮箱，角色必须来自可分配角色目录；不接受后台设置密码，创建后发送设置密码邮件。 |
+| User | POST | `/api/users/{user_id}/resend-invitation` | 向尚未设置密码的用户重新发送设置密码邮件；要求 `system.users.manage`。 |
+| User | POST | `/api/users/{user_id}/reset-password` | 向已配置密码的用户发送重置密码邮件；要求 `system.users.manage`。 |
+| User | PATCH | `/api/users/{user_id}` | 更新用户姓名、角色、状态或登录邮箱；要求 `system.users.manage`；不接受后台设置密码。 |
 | User | DELETE | `/api/users/{user_id}` | 删除非当前登录用户；要求 `system.users.manage`，PostgreSQL 模式下从用户表移除该账号。 |
 | User Authorization | GET | `/api/users/{user_id}/permissions` | 查询用户有效角色、权限点、菜单和数据范围。 |
 | User Authorization | PUT | `/api/users/{user_id}/roles` | 系统管理员维护用户角色授权。 |
@@ -56,6 +58,10 @@
 | System RBAC | POST | `/api/system/roles/{role_id}/risk-precheck` | 保存角色菜单、权限或 scope 前预检风险，返回阻断项和自动修复建议。 |
 | System RBAC | PATCH | `/api/system/roles/{role_id}` | 更新角色基础信息。 |
 | System RBAC | POST | `/api/system/roles/{role_id}/disable` | 停用非系统角色；系统角色返回 `SYSTEM_ROLE_PROTECTED`。 |
+| System RBAC | DELETE | `/api/system/roles/{role_id}` | 删除自定义角色；系统角色或仍被用户占用的角色分别返回 `SYSTEM_ROLE_PROTECTED` / `ROLE_IN_USE`。 |
+| System RBAC | GET | `/api/system/roles/{role_id}/users` | 分页查询占用该角色的用户与可分配用户列表。 |
+| System RBAC | POST | `/api/system/roles/{role_id}/users` | 批量把用户分配到角色。 |
+| System RBAC | POST | `/api/system/roles/{role_id}/users/remove` | 批量把用户从角色中移除。 |
 | System RBAC | POST | `/api/system/roles/{role_id}/enable` | 启用角色。 |
 | System RBAC | PUT | `/api/system/roles/{role_id}/permissions` | 替换角色权限点授权。 |
 | System RBAC | PUT | `/api/system/roles/{role_id}/menus` | 替换角色菜单授权。 |

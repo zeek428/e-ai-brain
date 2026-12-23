@@ -230,7 +230,7 @@ async function main() {
       health.fatalOverlay ||
       health.textLength < 20 ||
       currentUrl.pathname !== expectedPath ||
-      !title.includes('Enterprise AI Brain')
+      !title.includes('IT AI Brain')
     ) {
       throw new Error(`${label} is blank, unhealthy, or on the wrong route/title`);
     }
