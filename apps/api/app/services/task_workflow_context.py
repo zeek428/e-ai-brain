@@ -32,8 +32,12 @@ TASK_WORKFLOW_COLLECTION_KEYS = {
     "product_version_branch_configs": "product_version_branch_configs",
     "product_versions": "product_versions",
     "products": "products",
+    "rd_collaboration_runs": "rd_collaboration_runs",
+    "rd_run_seats": "rd_run_seats",
+    "rd_work_items": "rd_work_items",
     "related_systems": "related_systems",
     "requirements": "requirements",
+    "decision_requests": "decision_requests",
 }
 
 
@@ -74,6 +78,10 @@ class TaskWorkflowSourceStore:
         self.graph_runs: dict[str, dict[str, Any]] = {}
         self.graph_checkpoints: dict[str, dict[str, Any]] = {}
         self.human_reviews: dict[str, dict[str, Any]] = {}
+        self.rd_collaboration_runs: dict[str, dict[str, Any]] = {}
+        self.rd_run_seats: dict[str, dict[str, Any]] = {}
+        self.rd_work_items: dict[str, dict[str, Any]] = {}
+        self.decision_requests: dict[str, dict[str, Any]] = {}
         self.audit_events: list[dict[str, Any]] = []
         self.counters: dict[str, int] = {}
 
@@ -138,6 +146,10 @@ def task_workflow_source_store(
         idempotency_key = result.get("idempotency_key") or result.get("task_id") or result.get("id")
         if idempotency_key is not None:
             source_store.mock_writebacks[str(idempotency_key)] = dict(result)
+    for report in source_store.code_review_reports.values():
+        task = source_store.ai_tasks.get(str(report.get("task_id") or ""))
+        if task is not None:
+            task["code_review_report_id"] = report["id"]
     return source_store
 
 

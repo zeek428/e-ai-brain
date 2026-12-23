@@ -3,6 +3,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -54,7 +55,6 @@ def test_viewer_cannot_mutate_requirement_management():
         "/api/users",
         json={
             "display_name": "Requirement Viewer",
-            "password": "password123",
             "roles": ["viewer"],
             "status": "active",
             "username": viewer_username,
@@ -62,7 +62,8 @@ def test_viewer_cannot_mutate_requirement_management():
         headers=headers,
     )
     assert created_viewer.status_code == 200, created_viewer.text
-    viewer_headers = auth_headers(viewer_username, "password123")
+    complete_password_setup(client, created_viewer.json()["data"]["id"], "Password@123")
+    viewer_headers = auth_headers(viewer_username, "Password@123")
 
     mutation_attempts = [
         (
@@ -159,6 +160,13 @@ def test_requirement_list_detail_reject_and_close_state_machine():
         headers=headers,
     ).json()["data"]
     assert [item["id"] for item in pending["items"]] == [second["id"], first["id"]]
+    app.state.store.requirement_assessments = {
+        "accepted-first": {
+            "id": "accepted-first",
+            "requirement_id": first["id"],
+            "status": "accepted",
+        }
+    }
 
     reject_without_reason = client.post(
         f"/api/requirements/{first['id']}/reject",
@@ -217,6 +225,13 @@ def test_requirement_can_start_in_backlog_and_be_planned_into_iteration_version(
     ).json()["data"]
     assert requirement["status"] == "submitted"
     assert requirement["version_id"] is None
+    app.state.store.requirement_assessments = {
+        "accepted-backlog": {
+            "id": "accepted-backlog",
+            "requirement_id": requirement["id"],
+            "status": "accepted",
+        }
+    }
 
     approved = client.post(
         f"/api/requirements/{requirement['id']}/approve",
@@ -240,6 +255,9 @@ def test_requirement_can_start_in_backlog_and_be_planned_into_iteration_version(
     ).json()["data"]
     assert planned["status"] == "planned"
     assert planned["version_id"] == version["id"]
+    assert app.state.store.requirements[requirement["id"]].get(
+        "assessment_revision", 1
+    ) == requirement.get("assessment_revision", 1)
 
     generated = client.post(
         f"/api/requirements/{requirement['id']}/generate-task",

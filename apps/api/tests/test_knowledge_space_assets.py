@@ -5,6 +5,7 @@ import base64
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -26,7 +27,6 @@ def test_knowledge_space_folder_asset_upload_and_search_are_permission_filtered(
         headers=admin_headers,
         json={
             "display_name": "Knowledge Space Reader",
-            "password": "reader123",
             "roles": ["viewer"],
             "status": "active",
             "username": "space-reader@example.com",
@@ -34,7 +34,8 @@ def test_knowledge_space_folder_asset_upload_and_search_are_permission_filtered(
     )
     assert viewer_response.status_code == 200
     viewer = viewer_response.json()["data"]
-    viewer_headers = auth_headers("space-reader@example.com", "reader123")
+    complete_password_setup(client, viewer["id"], "Reader@123")
+    viewer_headers = auth_headers("space-reader@example.com", "Reader@123")
 
     space_response = client.post(
         "/api/knowledge/spaces",
@@ -254,7 +255,6 @@ def test_knowledge_document_assets_and_import_jobs_are_listed_with_space_permiss
         headers=admin_headers,
         json={
             "display_name": "Knowledge Ops Reader",
-            "password": "reader123",
             "roles": ["viewer"],
             "status": "active",
             "username": "ops-reader@example.com",
@@ -262,7 +262,8 @@ def test_knowledge_document_assets_and_import_jobs_are_listed_with_space_permiss
     )
     assert viewer_response.status_code == 200
     viewer = viewer_response.json()["data"]
-    viewer_headers = auth_headers("ops-reader@example.com", "reader123")
+    complete_password_setup(client, viewer["id"], "Reader@123")
+    viewer_headers = auth_headers("ops-reader@example.com", "Reader@123")
 
     space_response = client.post(
         "/api/knowledge/spaces",

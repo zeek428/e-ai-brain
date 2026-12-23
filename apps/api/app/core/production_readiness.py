@@ -199,7 +199,7 @@ def _web_shell_gate(
         return GateResult("web_shell", False, f"status={status}, payload={payload}")
     if not isinstance(raw, str) or "<html" not in raw.lower():
         return GateResult("web_shell", False, "web shell did not return HTML")
-    if "id=\"root\"" not in raw and "id='root'" not in raw and "Enterprise AI Brain" not in raw:
+    if "id=\"root\"" not in raw and "id='root'" not in raw and "IT AI Brain" not in raw:
         return GateResult("web_shell", False, "web shell is missing root mount or product title")
     return GateResult("web_shell", True, "web shell returned HTML")
 

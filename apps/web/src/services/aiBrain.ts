@@ -1,8 +1,5 @@
 import type {
   ProductGitRepositoryRecord,
-  ProductMemberCandidateRecord,
-  ProductMemberRecord,
-  ProductMemberRoleOption,
   ProductModuleRecord,
   ProductRecord,
   ProductRelatedSystemRecord,
@@ -37,6 +34,7 @@ export {
   AUTH_STATE_EVENT,
   buildDingTalkStartUrl,
   clearAccessToken,
+  completePasswordSetup,
   exchangeDingTalkTicket,
   fetchAuthProfile,
   fetchAuthProviders,
@@ -51,6 +49,7 @@ export {
   startDingTalkBind,
   unbindDingTalkAccount,
   updateAuthProfile,
+  validatePasswordSetupToken,
 } from './authClient';
 export type {
   AuthProfileResponse,
@@ -173,6 +172,7 @@ export {
   batchUpdateManagementBugs,
   createManagementBug,
   deleteManagementBug,
+  fetchBugAssigneeCandidates,
   fetchManagementBugImagePreview,
   fetchManagementBugList,
   fetchManagementBugs,
@@ -181,6 +181,7 @@ export {
   updateManagementBug,
 } from './bugClient';
 export type {
+  BugAssigneeCandidate,
   BugBatchUpdatePayload,
   BugBatchUpdateResult,
   BugImageEvidenceItem,
@@ -428,6 +429,9 @@ export {
 } from './productContextClient';
 export type { ProductFilterOption } from './productContextClient';
 export { fetchProductVersionDashboard } from './productVersionDashboardClient';
+export { fetchProductOwnerCandidates } from './productContextClient';
+export { fetchProductMembers, fetchProductMemberCandidates, replaceProductMembers } from './productContextClient';
+export type { ProductMemberMutationPayload } from './productContextClient';
 export type { ProductVersionDashboard } from './productVersionDashboardClient';
 export {
   copySystemRole,
@@ -440,6 +444,7 @@ export {
   createSystemRole,
   deleteManagementUser,
   deleteSystemMenu,
+  deleteSystemRole,
   fetchManagementUserList,
   fetchManagementUsers,
   fetchRoleDefinitionList,
@@ -453,9 +458,14 @@ export {
   fetchSystemPermissions,
   fetchSystemRoleRiskPrecheck,
   fetchSystemRoleList,
+  fetchSystemRoleUsers,
   fetchSystemSettings,
   fetchSystemUserMenuPreview,
+  assignSystemRoleUsers,
+  removeSystemRoleUsers,
   reorderSystemMenus,
+  resendManagementUserInvitation,
+  resetManagementUserPassword,
   setSystemMenuStatus,
   setSystemRoleStatus,
   testSystemEmailDelivery,
@@ -478,8 +488,12 @@ export type {
   PermissionRecord,
   RbacPolicyMatrix,
   RbacPolicyMatrixRow,
+  RoleAssignedUser,
+  RoleAvailableUser,
   RoleRiskPrecheck,
   RoleListQuery,
+  RoleUsersQuery,
+  RoleUsersResult,
   SystemEmailDeliverySettings,
   SystemEmailDeliveryTestPayload,
   SystemEmailDeliveryTestResult,
@@ -499,7 +513,9 @@ export type {
   SystemRoleRecord,
   SystemSettingsMutationPayload,
   SystemSettingsRecord,
+  UserInvitationResult,
   UserListQuery,
+  UserPasswordResetResult,
   UserMenuPreview,
   UserMutationPayload,
   UserPermissionDiagnostic,
@@ -987,42 +1003,6 @@ type ProductRelatedSystemListItem = {
   status?: string;
 };
 
-type ProductMemberListItem = {
-  display_name?: string | null;
-  id?: string;
-  member_role: string;
-  member_role_label?: string;
-  product_id: string;
-  scope_id?: string;
-  scope_label?: string;
-  scope_type?: string;
-  status?: string;
-  user_id: string;
-  username?: string | null;
-};
-
-type ProductMemberCandidateListItem = {
-  display_name?: string | null;
-  id: string;
-  roles?: string[];
-  status?: string;
-  username?: string | null;
-};
-
-type ProductMemberListResponse = {
-  items: ProductMemberListItem[];
-  revision?: string;
-  role_options?: ProductMemberRoleOption[];
-  total?: number;
-};
-
-type ProductMemberCandidateResponse = {
-  items: ProductMemberCandidateListItem[];
-  minimum_keyword_length?: number;
-  role_options?: ProductMemberRoleOption[];
-  total?: number;
-};
-
 export type ProductMutationPayload = {
   code?: string;
   description?: string;
@@ -1118,13 +1098,6 @@ export type ProductRelatedSystemMutationPayload = {
   owner_team?: string;
   product_id?: string;
   status?: string;
-};
-
-export type ProductMemberMutationPayload = {
-  member_role: string;
-  scope_id?: string;
-  scope_type?: string;
-  user_id: string;
 };
 
 type ProductGitRepositoryListItem = {
@@ -1505,7 +1478,9 @@ function normalizeProductStatus(status?: string): ProductRecord['status'] {
 function normalizeProductVersionStatus(status?: string): ProductVersionRecord['status'] {
   if (
     status === 'archived' ||
+    status === 'deploying' ||
     status === 'planning' ||
+    status === 'ready_for_release' ||
     status === 'released' ||
     status === 'testing'
   ) {
@@ -1725,71 +1700,6 @@ export async function deleteManagementProduct(productId: string) {
   });
 }
 
-export async function fetchProductMembers(productId: string): Promise<{
-  items: ProductMemberRecord[];
-  revision: string;
-  roleOptions: ProductMemberRoleOption[];
-}> {
-  const token = requireAccessToken();
-  const members = await apiRequest<ProductMemberListResponse>(
-    `/api/products/${productId}/members`,
-    { token },
-  );
-  return {
-    items: members.items.map(mapProductMemberRecord),
-    revision: members.revision ?? '',
-    roleOptions: members.role_options ?? [],
-  };
-}
-
-export async function fetchProductMemberCandidates(productId: string, keyword?: string): Promise<{
-  items: ProductMemberCandidateRecord[];
-  minimumKeywordLength: number;
-  roleOptions: ProductMemberRoleOption[];
-}> {
-  const token = requireAccessToken();
-  const query = new URLSearchParams();
-  const normalizedKeyword = keyword?.trim();
-  if (normalizedKeyword) {
-    query.set('keyword', normalizedKeyword);
-  }
-  const suffix = query.toString() ? `?${query.toString()}` : '';
-  const candidates = await apiRequest<ProductMemberCandidateResponse>(
-    `/api/products/${productId}/member-candidates${suffix}`,
-    { token },
-  );
-  return {
-    items: candidates.items.map(mapProductMemberCandidateRecord),
-    minimumKeywordLength: candidates.minimum_keyword_length ?? 0,
-    roleOptions: candidates.role_options ?? [],
-  };
-}
-
-export async function replaceProductMembers(
-  productId: string,
-  members: ProductMemberMutationPayload[],
-  expectedRevision?: string,
-): Promise<{
-  items: ProductMemberRecord[];
-  revision: string;
-  roleOptions: ProductMemberRoleOption[];
-}> {
-  const token = requireAccessToken();
-  const result = await apiRequest<ProductMemberListResponse>(
-    `/api/products/${productId}/members`,
-    {
-      body: { expected_revision: expectedRevision, members },
-      method: 'PUT',
-      token,
-    },
-  );
-  return {
-    items: result.items.map(mapProductMemberRecord),
-    revision: result.revision ?? '',
-    roleOptions: result.role_options ?? [],
-  };
-}
-
 function mapProductVersionRecord(version: ProductVersionListItem): ProductVersionRecord {
   return {
     code: version.code ?? version.id,
@@ -1828,43 +1738,6 @@ function mapProductRelatedSystemRecord(
     ownerTeam: relatedSystem.owner_team ?? '-',
     productId: relatedSystem.product_id,
     status: normalizeActiveInactiveStatus(relatedSystem.status),
-  };
-}
-
-function mapProductMemberRecord(member: ProductMemberListItem): ProductMemberRecord {
-  return {
-    displayName: member.display_name ?? member.username ?? member.user_id,
-    id:
-      member.id ??
-      [
-        member.product_id,
-        member.user_id,
-        member.member_role,
-        member.scope_type ?? 'product',
-        member.scope_id ?? '*',
-      ].join(':'),
-    memberRole: member.member_role,
-    memberRoleLabel: member.member_role_label ?? member.member_role,
-    productId: member.product_id,
-    scopeId: member.scope_id ?? '*',
-    scopeLabel:
-      member.scope_label ?? (member.scope_id === '*' ? '整个产品' : member.scope_id ?? '整个产品'),
-    scopeType: member.scope_type ?? 'product',
-    status: normalizeActiveInactiveStatus(member.status),
-    userId: member.user_id,
-    username: member.username ?? member.user_id,
-  };
-}
-
-function mapProductMemberCandidateRecord(
-  candidate: ProductMemberCandidateListItem,
-): ProductMemberCandidateRecord {
-  return {
-    displayName: candidate.display_name ?? candidate.username ?? candidate.id,
-    id: candidate.id,
-    roles: candidate.roles ?? [],
-    status: normalizeActiveInactiveStatus(candidate.status),
-    username: candidate.username ?? candidate.id,
   };
 }
 

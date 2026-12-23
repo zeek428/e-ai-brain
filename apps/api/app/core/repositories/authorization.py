@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.core.authorization import AuthorizationSnapshot
 from app.core.db import DatabaseConnectionPool
+from app.core.repositories import authorization_role_membership as _role_membership
 from app.core.repositories.authorization_defaults import (
     COMPATIBILITY_MENU_RESOURCES,
     COMPATIBILITY_ROLE_MENU_GRANTS,
@@ -21,6 +22,7 @@ from app.core.repositories.authorization_defaults import (
     VALID_SCOPE_ACCESS_LEVELS,
     VALID_SCOPE_TYPES,
 )
+from app.core.repositories.user_scope_grants import active_scopes_for_user
 from app.core.roles import ROLE_DEFINITIONS
 
 ROLE_PERMISSION_TEMPLATE_BY_CODE: dict[str, set[str]] = {
@@ -57,8 +59,7 @@ PRODUCT_MEMBER_ROLES = set(PRODUCT_MEMBER_ROLE_LABELS)
 PRODUCT_MEMBER_SCOPE_TYPES = {"product"}
 PRODUCT_MEMBER_STATUSES = {"active", "inactive"}
 
-
-class CompatibilityAuthorizationRepository:
+class CompatibilityAuthorizationRepository(_role_membership.RoleMembershipMixin):
     def __init__(self) -> None:
         self._roles = {
             role["code"]: self._normalize_role(role, is_system=True)
@@ -1089,8 +1090,9 @@ class CompatibilityAuthorizationRepository:
             }
         )
 
-
-class PostgresAuthorizationRepository(CompatibilityAuthorizationRepository):
+class PostgresAuthorizationRepository(
+    _role_membership.PostgresRoleMembershipMixin, CompatibilityAuthorizationRepository
+):
     def __init__(self, database_url: str, *, pool_max_size: int = 5) -> None:
         super().__init__()
         self.database_url = database_url
@@ -1118,6 +1120,7 @@ class PostgresAuthorizationRepository(CompatibilityAuthorizationRepository):
         roles = self._role_codes_for_user(user)
         permissions = self._permissions_for_roles(roles)
         scopes = self._scopes_for_roles(roles)
+        scopes.extend(self._scopes_for_user(str(user["id"])))
         member_permissions, member_scopes = self._product_member_authorization_for_user(
             str(user["id"])
         )
@@ -1232,6 +1235,9 @@ class PostgresAuthorizationRepository(CompatibilityAuthorizationRepository):
             }
             for scope_type, scope_id, access_level in rows
         ]
+
+    def _scopes_for_user(self, user_id: str) -> list[dict[str, Any]]:
+        return active_scopes_for_user(self._connect, user_id)
 
     def menu_resources(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
@@ -2690,7 +2696,7 @@ class PostgresAuthorizationRepository(CompatibilityAuthorizationRepository):
         self,
         cursor,
         *,
-        role_id: str,
+        role_id: str | None,
         event_type: str,
         audit_event_type: str,
         before_payload: dict[str, Any],

@@ -79,7 +79,7 @@ def test_dashboard_metrics_filter_product_time_range_and_task_permissions():
             }
         ],
         "products": [
-            {"id": "product_001", "name": "Enterprise AI Brain", "status": "active"},
+            {"id": "product_001", "name": "IT AI Brain", "status": "active"},
             {"id": "product_002", "name": "Other", "status": "active"},
         ],
         "requirements": [

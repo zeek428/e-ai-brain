@@ -433,7 +433,7 @@ class ScheduledJobExecutionEngine:
                 "deduplicated_bug_ids": inspection_result["deduplicated_bug_ids"],
                 "notification_ids": inspection_result["notification_ids"],
                 "report_id": report["id"],
-                "task_ids": inspection_result.get("task_ids") or [],
+                "requirement_ids": inspection_result.get("requirement_ids") or [],
             },
             "label": "结果动作反馈内容",
             "records_imported": int(report.get("finding_count") or 0),
@@ -492,17 +492,20 @@ class ScheduledJobExecutionEngine:
 
     @staticmethod
     def _trace_graph_entries(execution_nodes: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        has_requirement_creation = isinstance(execution_nodes.get("requirement_creation"), dict)
         ordered_node_ids = [
             "data_connection",
             "native_scan",
             "runner_execution",
             "skill_processing",
             "result_action",
-            "task_creation",
+            "requirement_creation",
             "bug_creation",
             "notifications",
             "code_inspection_report",
         ]
+        if not has_requirement_creation:
+            ordered_node_ids.insert(6, "task_creation")
         entries: list[tuple[str, dict[str, Any]]] = []
         seen: set[str] = set()
         for node_id in ordered_node_ids:
@@ -535,7 +538,11 @@ class ScheduledJobExecutionEngine:
                 entries.append((node_id, node))
                 seen.add(node_id)
         for node_id, node in execution_nodes.items():
-            if node_id in {"result_actions"} or node_id in seen:
+            if (
+                node_id in {"result_actions"}
+                or node_id in seen
+                or (has_requirement_creation and node_id == "task_creation")
+            ):
                 continue
             if isinstance(node, dict):
                 entries.append((node_id, node))
@@ -644,6 +651,7 @@ class ScheduledJobExecutionEngine:
             "bug_creation",
             "code_inspection_report",
             "notifications",
+            "requirement_creation",
             "task_creation",
         }:
             return "business_side_effect", "业务副作用"
@@ -840,6 +848,7 @@ class ScheduledJobExecutionEngine:
             "bug_creation",
             "code_inspection_report",
             "notifications",
+            "requirement_creation",
             "task_creation",
         }:
             plan.update(
@@ -1087,13 +1096,24 @@ class ScheduledJobExecutionEngine:
         if canonical_id == "skill_processing":
             value = node.get("output")
             return dict(value) if isinstance(value, dict) else {}
-        if canonical_id in {"result_action", "task_creation", "bug_creation", "notifications"}:
+        if canonical_id in {
+            "result_action",
+            "requirement_creation",
+            "task_creation",
+            "bug_creation",
+            "notifications",
+        }:
             feedback = node.get("feedback")
             if isinstance(feedback, dict):
                 return dict(feedback)
             return {
                 key: node.get(key)
-                for key in ("created_task_ids", "created_bug_ids", "created_notification_ids")
+                for key in (
+                    "created_requirement_ids",
+                    "created_task_ids",
+                    "created_bug_ids",
+                    "created_notification_ids",
+                )
                 if key in node
             }
         if canonical_id == "runner_execution":

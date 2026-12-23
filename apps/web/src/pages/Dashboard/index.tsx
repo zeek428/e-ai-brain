@@ -670,7 +670,7 @@ export default function DashboardPage() {
     <PageContainer title={false}>
       <div className="dashboard-header">
         <div>
-          <Title level={3}>IT 团队看板</Title>
+          <Title level={3}>产品看板</Title>
           <Text type="secondary">生成时间：{generatedAtText}</Text>
         </div>
         <div className="dashboard-actions">
@@ -702,7 +702,7 @@ export default function DashboardPage() {
         <DashboardHealthCard health={healthSummary} />
         <DashboardActionQueue actions={actionItems} />
       </div>
-      <div aria-label="团队看板指标" className="dashboard-focus-grid" role="list">
+      <div aria-label="产品看板指标" className="dashboard-focus-grid" role="list">
         {focusCards.map((card) => (
           <DashboardFocusCard
             icon={card.icon}

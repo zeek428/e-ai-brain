@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Update the enterprise AI Brain PRD so v1 MVP includes internal GitLab Merge Request code review with a pluggable code-review executor, human confirmation, internal report archive, and no GitLab writeback.
+**Goal:** Update the IT AI Brain PRD so v1 MVP includes internal GitLab Merge Request code review with a pluggable code-review executor, human confirmation, internal report archive, and no GitLab writeback.
 
 **Architecture:** This is a documentation-only change scoped to `docs/01-prd/enterprise-ai-brain/prd.md`. It moves the `code_review` task from v1.1 into v1 MVP, defines the GitLab MR review flow, tightens scope exclusions, updates acceptance criteria, and keeps automated testing in v1.1.
 

@@ -101,7 +101,7 @@ def code_review_writeback_template(
             "### Findings",
             *finding_lines,
             "",
-            "> 由 Enterprise AI Brain 生成。请以人工最终确认结论为准。",
+            "> 由 IT AI Brain 生成。请以人工最终确认结论为准。",
         ]
     )
     return {

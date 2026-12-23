@@ -16,6 +16,17 @@ def _memory_list(current_store: Any, collection_name: str) -> list[dict[str, Any
     return collection
 
 
+def _memory_dict(
+    current_store: Any,
+    collection_name: str,
+) -> dict[str, dict[str, Any]]:
+    collection = getattr(current_store, collection_name, None)
+    if not isinstance(collection, dict):
+        collection = {}
+        setattr(current_store, collection_name, collection)
+    return collection
+
+
 def save_task_state_records(
     current_store: Any,
     *,
@@ -25,17 +36,26 @@ def save_task_state_records(
     graph_run: dict[str, Any] | None = None,
     checkpoint: dict[str, Any] | None = None,
     model_log: dict[str, Any] | None = None,
+    code_review_report: dict[str, Any] | None = None,
 ) -> None:
     repository = getattr(current_store, "repository", None)
     save_records = getattr(repository, "save_task_state_records", None)
     if callable(save_records):
-        save_records(
-            task=task,
-            audit_events=audit_events,
-            reviews=reviews,
-            graph_run=graph_run,
-            checkpoint=checkpoint,
-            model_log=model_log,
+        kwargs = {
+            "task": task,
+            "audit_events": audit_events,
+            "reviews": reviews,
+            "graph_run": graph_run,
+            "checkpoint": checkpoint,
+            "model_log": model_log,
+        }
+        if code_review_report is not None:
+            kwargs["code_review_report"] = code_review_report
+        save_records(**kwargs)
+        return
+    if repository is None and code_review_report is not None:
+        _memory_dict(current_store, "code_review_reports")[code_review_report["id"]] = (
+            code_review_report
         )
 
 
@@ -140,6 +160,32 @@ def record_audit_event(
             payload=payload,
         )
     audit_events = _memory_list(current_store, "audit_events")
+    event = build_audit_event(
+        current_store,
+        event_type=event_type,
+        actor_id=actor_id,
+        ai_task_id=ai_task_id,
+        subject_type=subject_type,
+        subject_id=subject_id,
+        payload=payload,
+        sequence=len(audit_events) + 1,
+    )
+    audit_events.append(event)
+    return event
+
+
+def build_audit_event(
+    current_store: Any,
+    *,
+    event_type: str,
+    actor_id: str,
+    ai_task_id: str | None = None,
+    subject_type: str | None = None,
+    subject_id: str | None = None,
+    payload: dict[str, Any] | None = None,
+    sequence: int | None = None,
+) -> dict[str, Any]:
+    """Build an audit event for a caller-owned durable write bundle."""
     event = {
         "id": current_store.new_id("audit"),
         "event_type": event_type,
@@ -148,10 +194,10 @@ def record_audit_event(
         "subject_type": subject_type,
         "subject_id": subject_id,
         "payload": payload or {},
-        "sequence": len(audit_events) + 1,
         "created_at": datetime.now(UTC).isoformat(),
     }
-    audit_events.append(event)
+    if sequence is not None:
+        event["sequence"] = sequence
     return event
 
 

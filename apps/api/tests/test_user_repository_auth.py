@@ -3,6 +3,7 @@ from test_database_persistence import app, auth_headers, client
 from app.core.security import hash_password
 from app.core.store import MemoryStore
 from app.core.users import MemoryUserRepository
+from tests.user_invitation_helpers import complete_password_setup
 
 
 def test_login_uses_user_repository_instead_of_hardcoded_seed_users():
@@ -14,7 +15,7 @@ def test_login_uses_user_repository_instead_of_hardcoded_seed_users():
             "db_user@example.com": {
                 "display_name": "DB User",
                 "id": "user_db",
-                "password_hash": hash_password("db-secret", salt="db-user-salt"),
+                "password_hash": hash_password("Db@Secret123", salt="db-user-salt"),
                 "roles": ["product_owner"],
                 "status": "active",
                 "username": "db_user@example.com",
@@ -25,7 +26,7 @@ def test_login_uses_user_repository_instead_of_hardcoded_seed_users():
     try:
         response = client.post(
             "/api/auth/login",
-            json={"username": "db_user@example.com", "password": "db-secret"},
+            json={"username": "db_user@example.com", "password": "Db@Secret123"},
         )
         assert response.status_code == 200
         token = response.json()["data"]["access_token"]
@@ -57,7 +58,6 @@ def test_admin_can_manage_users_through_repository():
             "/api/users",
             json={
                 "display_name": "真实系统用户",
-                "password": "real-secret",
                 "roles": ["product_owner"],
                 "status": "active",
                 "username": "real_user@example.com",
@@ -66,6 +66,8 @@ def test_admin_can_manage_users_through_repository():
         )
         assert created.status_code == 200
         user_id = created.json()["data"]["id"]
+        assert created.json()["data"]["local_password_configured"] is False
+        complete_password_setup(client, user_id, "Real@Secret1")
 
         updated = client.patch(
             f"/api/users/{user_id}",
@@ -85,7 +87,7 @@ def test_admin_can_manage_users_through_repository():
 
         login = client.post(
             "/api/auth/login",
-            json={"username": "real_user@example.com", "password": "real-secret"},
+            json={"username": "real_user@example.com", "password": "Real@Secret1"},
         )
         assert login.status_code == 200
     finally:

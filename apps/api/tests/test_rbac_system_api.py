@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.core.repositories.authorization import CompatibilityAuthorizationRepository
 from app.core.users import MemoryUserRepository
 from app.main import app
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -245,6 +246,235 @@ def test_internal_data_source_detail_permission_is_assignable():
     assert permissions.json()["data"]["permission_codes"] == [
         "system.internal_data_source.detail",
     ]
+
+
+def test_admin_can_delete_unassigned_custom_role_but_not_system_or_assigned_roles():
+    headers = auth_headers()
+    created = client.post(
+        "/api/system/roles",
+        headers=headers,
+        json={
+            "code": "temporary_operator",
+            "name": "Temporary Operator",
+            "category": "workspace",
+        },
+    )
+    assert created.status_code == 200
+    role = created.json()["data"]
+
+    deleted = client.delete(f"/api/system/roles/{role['id']}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["data"] == {"deleted": True, "id": role["id"]}
+
+    missing = client.get(f"/api/system/roles/{role['id']}", headers=headers)
+    assert missing.status_code == 404
+
+    system_role = client.get("/api/system/roles/admin", headers=headers).json()["data"]
+    protected = client.delete(f"/api/system/roles/{system_role['id']}", headers=headers)
+    assert protected.status_code == 409
+    assert protected.json()["detail"]["code"] == "SYSTEM_ROLE_PROTECTED"
+
+    assigned_role = client.post(
+        "/api/system/roles",
+        headers=headers,
+        json={
+            "code": "assigned_custom_role",
+            "name": "Assigned Custom Role",
+            "category": "workspace",
+        },
+    ).json()["data"]
+    created_user = client.post(
+        "/api/users",
+        headers=headers,
+        json={
+            "username": "assigned-role-user@example.com",
+            "display_name": "Assigned Role User",
+            "roles": ["viewer"],
+            "status": "active",
+        },
+    ).json()["data"]
+    assignment = client.put(
+        f"/api/users/{created_user['id']}/roles",
+        headers=headers,
+        json={"role_codes": ["assigned_custom_role"]},
+    )
+    assert assignment.status_code == 200
+
+    in_use = client.delete(f"/api/system/roles/{assigned_role['id']}", headers=headers)
+    assert in_use.status_code == 409
+    assert in_use.json()["detail"]["code"] == "ROLE_IN_USE"
+
+    client.delete(f"/api/users/{created_user['id']}", headers=headers)
+    deleted_after_unassign = client.delete(
+        f"/api/system/roles/{assigned_role['id']}",
+        headers=headers,
+    )
+    assert deleted_after_unassign.status_code == 200
+
+    unauthorized = client.delete(
+        f"/api/system/roles/{system_role['id']}",
+        headers={"Authorization": "Bearer invalid"},
+    )
+    assert unauthorized.status_code == 401
+
+
+def test_role_occupancy_counts_in_list_and_detail_with_assignee_page_and_delete_conflict():
+    headers = auth_headers()
+    role = client.post(
+        "/api/system/roles",
+        headers=headers,
+        json={
+            "code": "occupancy_operator",
+            "name": "Occupancy Operator",
+            "category": "workspace",
+        },
+    ).json()["data"]
+    created_user = client.post(
+        "/api/users",
+        headers=headers,
+        json={
+            "username": "role-occupant@example.com",
+            "display_name": "Role Occupant",
+            "roles": ["viewer"],
+            "status": "active",
+        },
+    ).json()["data"]
+    assignment = client.put(
+        f"/api/users/{created_user['id']}/roles",
+        headers=headers,
+        json={"role_codes": ["occupancy_operator"]},
+    )
+    assert assignment.status_code == 200
+
+    listed = client.get("/api/system/roles", headers=headers, params={"role": "occupancy_operator"})
+    assert listed.status_code == 200
+    rows = listed.json()["data"]["items"]
+    row = next(item for item in rows if item["code"] == "occupancy_operator")
+    assert row["active_user_count"] == 1
+    assert "assigned_users" not in row
+
+    role_users = client.get(
+        f"/api/system/roles/{role['id']}/users",
+        headers=headers,
+    )
+    assert role_users.status_code == 200
+    role_users_data = role_users.json()["data"]
+    assert role_users_data["assigned_total"] == 1
+    assert role_users_data["total"] == 1
+    assert role_users_data["items"] == [
+        {
+            "display_name": "Role Occupant",
+            "id": created_user["id"],
+            "role_code": "occupancy_operator",
+            "role_id": role["id"],
+            "status": "active",
+            "username": "role-occupant@example.com",
+        }
+    ]
+    assert role_users_data["role"]["code"] == "occupancy_operator"
+
+    # Keyword filtering narrows the visible rows but must never move an assigned
+    # user back into available_users (they already hold the role).
+    filtered = client.get(
+        f"/api/system/roles/{role['id']}/users",
+        headers=headers,
+        params={"keyword": "role-occupant"},
+    )
+    assert filtered.status_code == 200
+    filtered_data = filtered.json()["data"]
+    assert [item["id"] for item in filtered_data["items"]] == [created_user["id"]]
+    assert all(item["id"] != created_user["id"] for item in filtered_data["available_users"])
+
+    detail = client.get(f"/api/system/roles/{role['id']}", headers=headers)
+    assert detail.status_code == 200
+    detail_data = detail.json()["data"]
+    assert detail_data["active_user_count"] == 1
+    assert "assigned_users" not in detail_data
+
+    conflict = client.delete(f"/api/system/roles/{role['id']}", headers=headers)
+    assert conflict.status_code == 409
+    payload = conflict.json()["detail"]
+    assert payload["code"] == "ROLE_IN_USE"
+    assert "Role Occupant" in payload["message"]
+    assert "role-occupant@example.com" in payload["message"]
+    assert payload["active_user_count"] == 1
+    assert payload["assigned_users"][0]["display_name"] == "Role Occupant"
+
+    client.delete(f"/api/users/{created_user['id']}", headers=headers)
+    assert client.delete(f"/api/system/roles/{role['id']}", headers=headers).status_code == 200
+
+
+def test_role_user_assignment_endpoints_assign_and_remove_users():
+    headers = auth_headers()
+    role = client.post(
+        "/api/system/roles",
+        headers=headers,
+        json={
+            "code": "assignment_page_operator",
+            "name": "Assignment Page Operator",
+            "category": "workspace",
+        },
+    ).json()["data"]
+    created_user = client.post(
+        "/api/users",
+        headers=headers,
+        json={
+            "username": "assignment-page-user@example.com",
+            "display_name": "Assignment Page User",
+            "roles": ["viewer"],
+            "status": "active",
+        },
+    ).json()["data"]
+
+    empty = client.get(f"/api/system/roles/{role['id']}/users", headers=headers)
+    assert empty.status_code == 200
+    empty_data = empty.json()["data"]
+    assert empty_data["assigned_total"] == 0
+    assert empty_data["items"] == []
+    assert any(
+        item["id"] == created_user["id"] for item in empty_data["available_users"]
+    )
+
+    assigned = client.post(
+        f"/api/system/roles/{role['id']}/users",
+        headers=headers,
+        json={"user_ids": [created_user["id"]]},
+    )
+    assert assigned.status_code == 200
+    assert assigned.json()["data"]["assigned_user_ids"] == [created_user["id"]]
+    assert assigned.json()["data"]["role_code"] == "assignment_page_operator"
+
+    after_assign = client.get(f"/api/system/roles/{role['id']}/users", headers=headers)
+    assert after_assign.status_code == 200
+    after_data = after_assign.json()["data"]
+    assert after_data["assigned_total"] == 1
+    assert after_data["items"][0]["id"] == created_user["id"]
+    assert after_data["items"][0]["display_name"] == "Assignment Page User"
+    assert all(item["id"] != created_user["id"] for item in after_data["available_users"])
+
+    # Existing role assignment is preserved when the user already has other roles.
+    effective = client.get(f"/api/users/{created_user['id']}/permissions", headers=headers)
+    assert effective.status_code == 200
+    assert "assignment_page_operator" in effective.json()["data"]["role_codes"]
+    assert "viewer" in effective.json()["data"]["role_codes"]
+
+    removed = client.post(
+        f"/api/system/roles/{role['id']}/users/remove",
+        headers=headers,
+        json={"user_ids": [created_user["id"]]},
+    )
+    assert removed.status_code == 200
+    assert removed.json()["data"]["removed_user_ids"] == [created_user["id"]]
+
+    after_remove = client.get(f"/api/system/roles/{role['id']}/users", headers=headers)
+    assert after_remove.json()["data"]["assigned_total"] == 0
+    effective_after_remove = client.get(
+        f"/api/users/{created_user['id']}/permissions",
+        headers=headers,
+    )
+    assert "assignment_page_operator" not in effective_after_remove.json()["data"]["role_codes"]
+
+    client.delete(f"/api/users/{created_user['id']}", headers=headers)
 
 
 def test_system_roles_list_supports_remote_pagination_filters_sort_and_observability():
@@ -571,7 +801,7 @@ def test_role_detail_includes_readable_access_preview():
     assert preview["diagnostics"][0]["code"] == "menu_permission_gap"
     assert {
         "code": "workspace.dashboard",
-        "name": "团队看板",
+        "name": "产品看板",
         "path": "/welcome",
         "required_permissions": ["workspace.read"],
     }.items() <= preview["visible_menus"][0].items()
@@ -644,7 +874,6 @@ def test_permission_diagnostics_explains_user_menu_permission_and_scope_blocks()
         json={
             "username": "diagnostic-user@example.com",
             "display_name": "Diagnostic User",
-            "password": "diagnostic123",
             "roles": ["viewer"],
             "status": "active",
         },
@@ -709,7 +938,6 @@ def test_user_menu_preview_explains_visible_and_blocked_menus():
         json={
             "username": "menu-preview-user@example.com",
             "display_name": "Menu Preview User",
-            "password": "menuPreview123",
             "roles": ["viewer"],
             "status": "active",
         },
@@ -741,7 +969,7 @@ def test_user_menu_preview_explains_visible_and_blocked_menus():
             "code": "workspace.dashboard",
             "message": "菜单已授权，但缺少菜单所需权限点",
             "missing_permission_codes": ["workspace.read"],
-            "name": "团队看板",
+            "name": "产品看板",
             "path": "/welcome",
             "reason": "permission_missing",
             "required_permission_codes": ["workspace.read"],
@@ -975,7 +1203,6 @@ def test_user_role_scope_update_and_user_permissions_endpoint():
         json={
             "username": "delivery-user@example.com",
             "display_name": "Delivery User",
-            "password": "delivery123",
             "roles": ["viewer"],
             "status": "active",
         },
@@ -1051,11 +1278,11 @@ def test_user_management_role_edits_sync_to_effective_rbac_permissions():
         json={
             "username": "assistant-operator@example.com",
             "display_name": "Assistant Operator",
-            "password": "assistant123",
             "roles": ["assistant_operator"],
             "status": "active",
         },
     ).json()["data"]
+    complete_password_setup(client, created_user["id"], "Assistant@123")
 
     effective = client.get(
         f"/api/users/{created_user['id']}/permissions",
@@ -1065,7 +1292,7 @@ def test_user_management_role_edits_sync_to_effective_rbac_permissions():
     assert effective.json()["data"]["role_codes"] == ["assistant_operator"]
     assert effective.json()["data"]["permission_codes"] == ["assistant.chat"]
 
-    assistant_headers = auth_headers("assistant-operator@example.com", "assistant123")
+    assistant_headers = auth_headers("assistant-operator@example.com", "Assistant@123")
     runtime_status = client.get("/api/assistant/runtime-status", headers=assistant_headers)
     assert runtime_status.status_code == 200
 

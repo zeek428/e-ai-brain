@@ -174,7 +174,6 @@ describe('management CRUD service API mappings', () => {
     await deleteManagementKnowledgeDocument('knowledge_api');
     await createManagementUser({
       display_name: 'CRUD 用户',
-      password: 'secret123',
       roles: ['viewer'],
       status: 'active',
       username: 'crud@example.com',

@@ -773,7 +773,7 @@ export default function DeploymentsPage() {
 
   return (
     <PageContainer
-      breadcrumb={{ items: [{ title: '运营治理' }, { title: '运维部署' }] }}
+      breadcrumb={{ items: [{ title: '运维治理' }, { title: '运维部署' }] }}
       title={false}
     >
       <Tabs
@@ -787,7 +787,7 @@ export default function DeploymentsPage() {
       {activeTab === 'requests' ? (
         <ManagementListPage<OperationalMetricRecord>
         embedded
-        breadcrumbGroup="运营治理"
+        breadcrumbGroup="运维治理"
         columns={columns}
         dataSource={listState.rows}
         filters={[

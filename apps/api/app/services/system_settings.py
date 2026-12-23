@@ -351,6 +351,7 @@ def send_system_email(
     current_store: Any,
     *,
     body: str,
+    html_body: str | None = None,
     recipients: list[str],
     subject: str,
 ) -> dict[str, Any]:
@@ -377,6 +378,10 @@ def send_system_email(
         message["Reply-To"] = str(delivery["reply_to"])
     message["Subject"] = str(subject or "AI Brain 定时作业结果")
     message.set_content(body)
+    if html_body:
+        # Multipart/alternative: mail clients render the HTML part (clickable links)
+        # and fall back to the plain-text part when HTML is unavailable.
+        message.add_alternative(html_body, subtype="html")
 
     smtp_summary = _send_email_message(
         delivery,

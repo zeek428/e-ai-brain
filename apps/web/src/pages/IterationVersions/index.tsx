@@ -64,8 +64,14 @@ import {
   updateProductVersionBranchConfig,
   updateProductVersion,
 } from '../../services/aiBrain';
+import {
+  restartRdCollaborationRun,
+  startRdCollaborationRun,
+} from '../../services/rdCollaborationClient';
 import { formatMutationError, trimText } from '../../utils/managementCrud';
+import { navigateTo } from '../../utils/navigation';
 import { VersionDashboardModal } from './components/VersionDashboardModal';
+import { RequirementGroupingPanel } from './RequirementGroupingPanel';
 
 type IterationVersionFormValues = {
   code: string;
@@ -102,7 +108,9 @@ const versionStatusLabels: Record<
 > = {
   active: { color: 'blue', label: '开发中' },
   archived: { color: 'default', label: '历史归档' },
+  deploying: { color: 'processing', label: '部署中' },
   planning: { color: 'gold', label: '规划中' },
+  ready_for_release: { color: 'orange', label: '待发布' },
   released: { color: 'green', label: '已发布' },
   testing: { color: 'purple', label: '测试中' },
 };
@@ -142,7 +150,7 @@ const versionStatusAdvanceTargets: Partial<
 > = {
   active: 'testing',
   planning: 'active',
-  testing: 'released',
+  testing: 'ready_for_release',
 };
 const branchStatusLabels: Record<
   ProductVersionBranchConfigRecord['branchStatus'],
@@ -168,6 +176,8 @@ const versionStatusOptions = [
   { label: '规划中', value: 'planning' },
   { label: '开发中', value: 'active' },
   { label: '测试中', value: 'testing' },
+  { label: '待发布', value: 'ready_for_release' },
+  { label: '部署中', value: 'deploying' },
   { label: '已发布', value: 'released' },
   { label: '历史归档', value: 'archived' },
 ];
@@ -416,6 +426,52 @@ export default function IterationVersionsPage() {
       message.error(formatMutationError(loadError));
     }
   }, []);
+
+  const openRdCollaborationRun = useCallback((runId: string) => {
+    navigateTo(
+      `/delivery/rd-collaboration?run_id=${encodeURIComponent(runId)}`,
+    );
+  }, []);
+
+  const handleRdCollaborationAction = useCallback(
+    async (
+      action: NonNullable<ProductVersionDashboard['rdCollaboration']>['action'],
+      version: ProductVersionRecord,
+    ) => {
+      if (action.type === 'continue' && action.runId) {
+        openRdCollaborationRun(action.runId);
+        return;
+      }
+      const scopeVersion = version.scopeVersion ?? 1;
+      setDashboardState((current) =>
+        current ? { ...current, loading: true } : current,
+      );
+      try {
+        const run =
+          action.type === 'restart' && action.runId
+            ? await restartRdCollaborationRun(version.id, {
+                request_id: crypto.randomUUID(),
+                scope_version: scopeVersion,
+                terminal_run_id: action.runId,
+              })
+            : await startRdCollaborationRun(version.id, {
+                request_id: crypto.randomUUID(),
+                scope_version: scopeVersion,
+              });
+        message.success(
+          action.type === 'restart' ? '研发协同已重新启动' : '研发协同已启动',
+        );
+        openRdCollaborationRun(run.id);
+      } catch (actionError) {
+        message.error(formatMutationError(actionError));
+      } finally {
+        setDashboardState((current) =>
+          current ? { ...current, loading: false } : current,
+        );
+      }
+    },
+    [openRdCollaborationRun],
+  );
 
   const loadBranchConfigs = useCallback(
     async (version: ProductVersionRecord) => {
@@ -979,6 +1035,9 @@ export default function IterationVersionsPage() {
           setDashboardState(undefined);
           openBranchConfigModal(version);
         }}
+        onRdCollaborationAction={(action, version) => {
+          void handleRdCollaborationAction(action, version);
+        }}
         onViewRequirements={(version) => {
           setDashboardState(undefined);
           setViewingVersion(version);
@@ -1007,6 +1066,7 @@ export default function IterationVersionsPage() {
         width={980}
       >
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+          <RequirementGroupingPanel version={collectingVersion} />
           <Alert
             title={
               branchConfigVersion

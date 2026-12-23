@@ -26,8 +26,16 @@ export type ProductVersionRecord = {
   productId?: string;
   productName?: string;
   releaseDate?: string;
+  scopeVersion?: number;
   startDate?: string;
-  status: 'active' | 'archived' | 'planning' | 'released' | 'testing';
+  status:
+    | 'active'
+    | 'archived'
+    | 'deploying'
+    | 'planning'
+    | 'ready_for_release'
+    | 'released'
+    | 'testing';
   updatedAt?: string;
 };
 
@@ -78,6 +86,12 @@ export type ProductRelatedSystemRecord = {
   ownerTeam: string;
   productId?: string | null;
   status: 'active' | 'inactive';
+};
+
+export type ProductOwnerCandidateRecord = {
+  displayName: string;
+  id: string;
+  username: string;
 };
 
 export type ProductMemberCandidateRecord = {
@@ -151,6 +165,7 @@ export type RequirementRecord = {
 export type BugRecord = {
   assignee: string;
   createdAt: string;
+  createdBy?: string;
   description?: string;
   duplicateOfBugId?: string;
   evidence?: Record<string, unknown>;

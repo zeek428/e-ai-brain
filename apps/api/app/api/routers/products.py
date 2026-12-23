@@ -255,6 +255,32 @@ def _product_member_role_options() -> list[dict[str, str]]:
     ]
 
 
+@router.get("/owner-candidates")
+def list_product_owner_candidates(
+    request: Request,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_permissions(user, {PRODUCT_READ_PERMISSION})
+    items = [
+        {
+            "display_name": item.get("display_name") or item.get("username") or str(item["id"]),
+            "id": str(item["id"]),
+            "username": item.get("username") or str(item["id"]),
+        }
+        for item in _users_by_id(request).values()
+        if item.get("status", "active") == "active"
+        and "product_owner" in (item.get("roles") or [])
+    ]
+    items.sort(
+        key=lambda item: (
+            item["display_name"].lower(),
+            item["username"].lower(),
+            item["id"],
+        )
+    )
+    return envelope({"items": items, "total": len(items)}, get_trace_id(request))
+
+
 @router.get("")
 def list_products(
     request: Request,

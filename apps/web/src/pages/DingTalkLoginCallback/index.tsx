@@ -82,7 +82,7 @@ export default function DingTalkLoginCallbackPage() {
     <main className="login-shell">
       <Card className="login-card">
         <div className="login-heading">
-          <Typography.Title level={1}>Enterprise AI Brain</Typography.Title>
+          <Typography.Title level={1}>IT AI Brain</Typography.Title>
           <Typography.Text>钉钉登录</Typography.Text>
         </div>
         {error ? (

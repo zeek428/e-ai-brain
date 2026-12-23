@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from psycopg import Error as PsycopgError
 
 from app.api.routers.acceptance_tests import router as acceptance_tests_router
 from app.api.routers.assistant import router as assistant_router
@@ -38,7 +39,17 @@ from app.api.routers.product_git_repositories import router as product_git_repos
 from app.api.routers.product_modules import router as product_modules_router
 from app.api.routers.product_versions import router as product_versions_router
 from app.api.routers.products import router as products_router
+from app.api.routers.rd_collaboration import router as rd_collaboration_router
+from app.api.routers.rd_migration import router as rd_migration_router
+from app.api.routers.rd_organization import router as rd_organization_router
+from app.api.routers.rd_role_experiences import router as rd_role_experiences_router
 from app.api.routers.related_systems import router as related_systems_router
+from app.api.routers.requirement_assessments import (
+    assessments_router as requirement_assessments_router,
+)
+from app.api.routers.requirement_assessments import (
+    requirements_router as requirement_assessment_requirements_router,
+)
 from app.api.routers.requirements import router as requirements_router
 from app.api.routers.scheduled_jobs import router as scheduled_jobs_router
 from app.api.routers.system_external_identities import router as system_external_identities_router
@@ -62,12 +73,17 @@ from app.core.login_challenges import (
     MemoryLoginChallengeRepository,
     PostgresLoginChallengeRepository,
 )
+from app.core.password_setup_tokens import (
+    MemoryPasswordSetupTokenRepository,
+    PostgresPasswordSetupTokenRepository,
+)
 from app.core.persistence import PostgresSnapshotRepository
 from app.core.persistence_runtime import PostgresRuntimeStore
 from app.core.repositories.authorization import (
     CompatibilityAuthorizationRepository,
     PostgresAuthorizationRepository,
 )
+from app.core.repositories.rd_collaboration_shared import RdCollaborationRepositoryError
 from app.core.store import MemoryStore
 from app.core.trace import get_trace_id, new_trace_id
 from app.core.users import MemoryUserRepository, PostgresUserRepository
@@ -170,6 +186,21 @@ def build_login_challenge_repository() -> (
     return MemoryLoginChallengeRepository(secret_key=settings.app_secret_key)
 
 
+def build_password_setup_token_repository() -> (
+    MemoryPasswordSetupTokenRepository | PostgresPasswordSetupTokenRepository
+):
+    if settings.persistence_mode == "postgres":
+        return PostgresPasswordSetupTokenRepository(
+            settings.database_url,
+            pool_max_size=settings.database_pool_max_size,
+            secret_key=settings.app_secret_key,
+        )
+    _ensure_memory_mode_allowed()
+    if settings.persistence_mode != "memory":
+        raise RuntimeError(f"Unsupported PERSISTENCE_MODE={settings.persistence_mode}")
+    return MemoryPasswordSetupTokenRepository(secret_key=settings.app_secret_key)
+
+
 def build_authorization_repository() -> (
     CompatibilityAuthorizationRepository | PostgresAuthorizationRepository
 ):
@@ -201,12 +232,13 @@ async def lifespan(application: FastAPI):
 
 _ensure_runtime_security_config()
 
-app = FastAPI(title="Enterprise AI Brain API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="IT AI Brain API", version="0.1.0", lifespan=lifespan)
 app.state.store = build_store()
 app.state.user_repository = build_user_repository()
 app.state.external_identity_repository = build_external_identity_repository()
 app.state.dingtalk_oauth_state_repository = build_dingtalk_oauth_state_repository()
 app.state.login_challenge_repository = build_login_challenge_repository()
+app.state.password_setup_token_repository = build_password_setup_token_repository()
 app.state.authorization_repository = build_authorization_repository()
 app.state.code_review_executor = None
 app.state.dashboard_cache = {}
@@ -245,9 +277,15 @@ app.include_router(plugins_router)
 app.include_router(product_git_repositories_router)
 app.include_router(product_modules_router)
 app.include_router(product_versions_router)
+app.include_router(rd_collaboration_router)
+app.include_router(rd_migration_router)
+app.include_router(rd_organization_router)
+app.include_router(rd_role_experiences_router)
 app.include_router(products_router)
 app.include_router(related_systems_router)
 app.include_router(requirements_router)
+app.include_router(requirement_assessment_requirements_router)
+app.include_router(requirement_assessments_router)
 app.include_router(scheduled_jobs_router)
 app.include_router(system_rbac_router)
 app.include_router(system_external_identities_router)
@@ -281,6 +319,46 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         detail = {"code": "HTTP_ERROR", "message": str(exc.detail)}
     detail["trace_id"] = get_trace_id(request)
     return JSONResponse(status_code=exc.status_code, content={"detail": detail})
+
+
+@app.exception_handler(RdCollaborationRepositoryError)
+async def rd_collaboration_repository_exception_handler(
+    request: Request,
+    exc: RdCollaborationRepositoryError,
+) -> JSONResponse:
+    status_code = {
+        "NOT_FOUND": 404,
+        "PERMISSION_DENIED": 403,
+        "RD_DECISION_INPUT_INVALID": 422,
+        "RD_PLAN_INVALID": 422,
+        "RD_EXECUTOR_UNAVAILABLE": 503,
+        "REPOSITORY_REQUIRED": 503,
+    }.get(exc.code, 409)
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "detail": {
+                "code": exc.code,
+                "message": str(exc),
+                "trace_id": get_trace_id(request),
+                **exc.details,
+            }
+        },
+    )
+
+
+@app.exception_handler(PsycopgError)
+async def postgres_exception_handler(request: Request, _exc: PsycopgError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": {
+                "code": "PERSISTENCE_UNAVAILABLE",
+                "message": "Persistence operation failed",
+                "trace_id": get_trace_id(request),
+            }
+        },
+    )
 
 
 @app.exception_handler(RequestValidationError)

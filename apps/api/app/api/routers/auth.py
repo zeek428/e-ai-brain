@@ -23,10 +23,30 @@ from app.core.listing import (
 )
 from app.core.repositories.authorization import CompatibilityAuthorizationRepository
 from app.core.roles import list_role_definitions
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, password_policy_message, verify_password
 from app.core.trace import envelope, get_trace_id
 from app.core.users import SEEDED_USERS
 from app.services.operational_records import record_audit_event
+from app.services.user_invitations import (
+    PASSWORD_RESET_PURPOSE,
+    PASSWORD_SETUP_PURPOSE,
+)
+
+PASSWORD_LINK_PURPOSES = (PASSWORD_SETUP_PURPOSE, PASSWORD_RESET_PURPOSE)
+
+
+def _inspect_password_link_token(
+    repository: Any,
+    token: str | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    if repository is None or not token:
+        return None, None
+    for purpose in PASSWORD_LINK_PURPOSES:
+        inspected = repository.inspect_token(token=token, purpose=purpose)
+        if inspected is not None:
+            return inspected, purpose
+    return None, None
+
 
 settings = get_settings()
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -64,6 +84,11 @@ class ProfilePatchRequest(BaseModel):
     email: str | None = None
     mobile: str | None = None
     new_password: str | None = None
+
+
+class PasswordSetupRequest(BaseModel):
+    new_password: str
+    token: str
 
 
 def _public_user(user: dict[str, Any]) -> dict[str, Any]:
@@ -625,6 +650,67 @@ def login_challenge(request: Request) -> dict[str, Any]:
     return envelope(challenge, get_trace_id(request))
 
 
+@router.post("/password-setup/validate")
+def validate_password_setup(
+    request: Request,
+    token: str | None = Query(default=None),
+) -> dict[str, Any]:
+    repository = getattr(request.app.state, "password_setup_token_repository", None)
+    inspected, purpose = _inspect_password_link_token(repository, token)
+    if inspected is None:
+        raise api_error(401, "PASSWORD_SETUP_TOKEN_INVALID", "设置密码链接无效或已过期")
+    return envelope(
+        {
+            "valid": True,
+            "expires_at": inspected.get("expires_at"),
+            "purpose": purpose,
+        },
+        get_trace_id(request),
+    )
+
+
+@router.post("/password-setup/complete")
+def complete_password_setup(
+    request: Request,
+    payload: PasswordSetupRequest,
+) -> dict[str, Any]:
+    repository = getattr(request.app.state, "password_setup_token_repository", None)
+    inspected, purpose = _inspect_password_link_token(repository, payload.token)
+    if inspected is None or purpose is None:
+        raise api_error(401, "PASSWORD_SETUP_TOKEN_INVALID", "设置密码链接无效或已过期")
+    new_password = _normalize_profile_text(payload.new_password, "new_password")
+    policy_message = password_policy_message(new_password)
+    if policy_message:
+        raise api_error(400, "PASSWORD_POLICY_VIOLATION", policy_message)
+    consumed = repository.consume_token(token=payload.token, purpose=purpose)
+    if consumed is None:
+        raise api_error(401, "PASSWORD_SETUP_TOKEN_INVALID", "设置密码链接无效或已过期")
+    existing = _find_user_any_status(request, str(consumed["user_id"]))
+    if existing is None:
+        raise api_error(404, "NOT_FOUND", "User not found")
+    if existing.get("status") != "active":
+        raise api_error(403, "ACCOUNT_INACTIVE", "账号已停用，请联系管理员")
+    user = request.app.state.user_repository.update_user(
+        str(consumed["user_id"]),
+        {"password": new_password, "password_login_enabled": True},
+    )
+    if user is None:
+        raise api_error(404, "NOT_FOUND", "User not found")
+    _record_auth_audit(
+        request,
+        actor_id=str(user["id"]),
+        event_type=(
+            "auth.password_reset.completed"
+            if purpose == PASSWORD_RESET_PURPOSE
+            else "auth.password_setup.completed"
+        ),
+        payload={"changed_fields": ["password"], "purpose": purpose},
+        subject_id=str(user["id"]),
+        subject_type="user",
+    )
+    return envelope(_issue_login_response(request, user)["data"], get_trace_id(request))
+
+
 @router.get("/providers")
 def providers(request: Request) -> dict[str, Any]:
     dingtalk_configured = _dingtalk_configured()
@@ -938,8 +1024,9 @@ def update_profile(
 
     if "new_password" in payload.model_fields_set:
         new_password = _normalize_profile_text(payload.new_password, "new_password")
-        if len(new_password) < 8:
-            raise api_error(400, "VALIDATION_ERROR", "new_password is too short")
+        policy_message = password_policy_message(new_password)
+        if policy_message:
+            raise api_error(400, "PASSWORD_POLICY_VIOLATION", policy_message)
         updates["password"] = new_password
         changed_fields.append("password")
         require_current_password = bool(user.get("password_login_enabled", True))

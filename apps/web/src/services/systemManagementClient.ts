@@ -556,8 +556,50 @@ export type RoleAccessPreview = {
   visible_menus: MenuResourceRecord[];
 };
 
+export type RoleAssignedUser = {
+  display_name: string;
+  id: string;
+  role_code?: string;
+  role_id?: string;
+  status: string;
+  username: string;
+};
+
+export type RoleAvailableUser = {
+  display_name: string;
+  id: string;
+  status: string;
+  username: string;
+};
+
+export type RoleUsersResult = {
+  assigned_total: number;
+  available_users: RoleAvailableUser[];
+  items: RoleAssignedUser[];
+  page: number;
+  page_size: number;
+  performance?: RemoteListPerformance;
+  role: {
+    code: string;
+    id: string;
+    is_assignable: boolean;
+    is_system: boolean;
+    name: string;
+    status: string;
+  };
+  total: number;
+};
+
+export type RoleUsersQuery = {
+  keyword?: string;
+  page?: number;
+  pageSize?: number;
+};
+
 export type SystemRoleRecord = UserRoleDefinition & {
   access_preview?: RoleAccessPreview;
+  active_user_count?: number;
+  assigned_users?: RoleAssignedUser[];
   id: string;
   is_system: boolean;
   menu_codes: string[];
@@ -726,10 +768,22 @@ export type RoleRiskPrecheck = {
 export type UserMutationPayload = {
   display_name?: string;
   mobile?: string;
-  password?: string;
   roles?: string[];
   status?: string;
   username?: string;
+};
+
+export type UserInvitationResult = {
+  invitation_email_error?: string | null;
+  invitation_email_message?: string | null;
+  invitation_email_sent?: boolean;
+  invitation_message_id?: string | null;
+  user_id?: string;
+  username?: string;
+};
+
+export type UserPasswordResetResult = UserInvitationResult & {
+  password_reset_requested?: boolean;
 };
 
 type UserListItem = {
@@ -753,6 +807,8 @@ type UserListItem = {
 };
 
 type RoleDefinitionListItem = {
+  active_user_count?: number;
+  assigned_users?: RoleAssignedUser[];
   business_roles?: string[];
   category?: string;
   code: string;
@@ -798,6 +854,8 @@ function mapSystemRole(role: RoleDefinitionListItem): SystemRoleRecord {
   const roleDefinition = mapRoleDefinition(role);
   return {
     ...roleDefinition,
+    active_user_count: role.active_user_count ?? 0,
+    assigned_users: role.assigned_users ?? [],
     id: role.id ?? role.code,
     access_preview: role.access_preview,
     is_system: role.is_system ?? false,
@@ -1214,6 +1272,67 @@ export async function setSystemRoleStatus(
   return mapSystemRole(role);
 }
 
+export async function deleteSystemRole(roleId: string): Promise<{ deleted: boolean; id: string }> {
+  const token = requireAccessToken();
+  return apiRequest<{ deleted: boolean; id: string }>(`/api/system/roles/${roleId}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function fetchSystemRoleUsers(
+  roleId: string,
+  query: RoleUsersQuery = {},
+): Promise<RoleUsersResult> {
+  const token = requireAccessToken();
+  const params = new URLSearchParams();
+  appendQueryParam(params, 'keyword', query.keyword);
+  appendQueryParam(params, 'page', query.page);
+  appendQueryParam(params, 'page_size', query.pageSize);
+  const queryString = params.toString();
+  const result = await apiRequest<RoleUsersResult>(
+    queryString
+      ? `/api/system/roles/${roleId}/users?${queryString}`
+      : `/api/system/roles/${roleId}/users`,
+    { token },
+  );
+  return {
+    ...result,
+    items: result.items ?? [],
+    available_users: result.available_users ?? [],
+  };
+}
+
+export async function assignSystemRoleUsers(
+  roleId: string,
+  userIds: string[],
+): Promise<{ assigned_user_ids: string[]; role_code: string; unchanged_user_ids: string[] }> {
+  const token = requireAccessToken();
+  return apiRequest<{ assigned_user_ids: string[]; role_code: string; unchanged_user_ids: string[] }>(
+    `/api/system/roles/${roleId}/users`,
+    {
+      body: { user_ids: userIds },
+      method: 'POST',
+      token,
+    },
+  );
+}
+
+export async function removeSystemRoleUsers(
+  roleId: string,
+  userIds: string[],
+): Promise<{ removed_user_ids: string[]; role_code: string; unchanged_user_ids: string[] }> {
+  const token = requireAccessToken();
+  return apiRequest<{ removed_user_ids: string[]; role_code: string; unchanged_user_ids: string[] }>(
+    `/api/system/roles/${roleId}/users/remove`,
+    {
+      body: { user_ids: userIds },
+      method: 'POST',
+      token,
+    },
+  );
+}
+
 export async function updateSystemRolePermissions(
   roleId: string,
   permissionCodes: string[],
@@ -1318,8 +1437,24 @@ export async function fetchManagementUserList(
 
 export async function createManagementUser(payload: UserMutationPayload) {
   const token = requireAccessToken();
-  return apiRequest<UserListItem>('/api/users', {
+  return apiRequest<UserListItem & UserInvitationResult>('/api/users', {
     body: payload,
+    method: 'POST',
+    token,
+  });
+}
+
+export async function resendManagementUserInvitation(userId: string) {
+  const token = requireAccessToken();
+  return apiRequest<UserInvitationResult>(`/api/users/${userId}/resend-invitation`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export async function resetManagementUserPassword(userId: string) {
+  const token = requireAccessToken();
+  return apiRequest<UserPasswordResetResult>(`/api/users/${userId}/reset-password`, {
     method: 'POST',
     token,
   });

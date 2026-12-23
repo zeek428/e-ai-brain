@@ -516,7 +516,7 @@ export default function DevopsPage() {
   return (
     <>
       <ManagementListPage<OperationalMetricRecord>
-        breadcrumbGroup="运营治理"
+        breadcrumbGroup="运维治理"
         columns={baseColumns}
         dataSource={listState.rows}
         viewStorageKey="governance.devops"

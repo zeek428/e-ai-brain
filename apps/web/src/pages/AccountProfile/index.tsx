@@ -33,6 +33,7 @@ import {
   type AuthProfileResponse,
 } from '../../services/aiBrain';
 import { formatMutationError } from '../../utils/managementCrud';
+import { PASSWORD_POLICY_HINT, passwordPolicyMessage } from '../../utils/passwordPolicy';
 
 type BasicProfileFormValues = {
   current_password?: string;
@@ -276,11 +277,17 @@ function AccountProfileContent() {
                 />
               </Form.Item>
               <Form.Item
+                extra={`密码要求：${PASSWORD_POLICY_HINT}。`}
                 label="新密码"
                 name="new_password"
                 rules={[
                   { message: '请输入新密码', required: true },
-                  { min: 8, message: '新密码至少 8 位' },
+                  {
+                    validator(_, value) {
+                      const policyError = passwordPolicyMessage(value ?? '');
+                      return policyError ? Promise.reject(new Error(policyError)) : Promise.resolve();
+                    },
+                  },
                 ]}
               >
                 <Input.Password autoComplete="new-password" />

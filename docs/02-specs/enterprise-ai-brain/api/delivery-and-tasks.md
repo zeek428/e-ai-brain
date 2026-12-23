@@ -6,7 +6,20 @@
 
 产品需求是研发协同唯一入口。调用顺序为：创建需求 → 正式评估 → 规划版本归组 → 创建协作运行 → 执行工作项/审核/返工 → 质量门禁与远程 Git 提交 → 按策略停在 `ready_for_release` 或经人工确认进入部署。默认不部署时，产品版本保持 `ready_for_release`，协作运行进入 `completed`，并记录 `completion_reason=ready_for_release`。
 
-阶段边界：P0 覆盖需求评估、版本归组、协作开发测试、工作项取消、基础反馈归因和可信远程交付，并以 `ready_for_release` 为终点；岗位经验审核/复用和可选部署属于 P1。本分册同时描述 P0 与 P1 契约，P1 小节会显式标注，不能据此把 P1 当作 P0 阻塞项。
+## 验收计划与独立验证
+
+需求创建后、协作运行启动前，具备 `requirement.create` 或 `task.execute` 权限且拥有产品范围的产品、开发或测试岗位可通过以下公开 API 建立验收计划：
+
+- `POST /api/requirements/{requirement_id}/acceptance-test-plans`：请求体为 `product_id/title`，创建 `draft` 计划；
+- `POST /api/acceptance-test-plans/{plan_id}/cases`：请求体为 `case_code/criterion/title`，并可选 `verification`；
+- `POST /api/acceptance-test-plans/{plan_id}/activate`：冻结用例快照并把该需求原 active 计划置为 `superseded`；激活计划不可再增加用例；
+- `POST /api/acceptance-test-runs`：记录人工或外部测试的事实，必须包含 `case_id/status`，可附带 `commit_sha/artifact_ref/input_fingerprint/verifier_task_id`。
+
+当前平台支持的自动验证配置为 `verification={"type":"file_contains","path":"相对工作区路径","required_text":["必须出现的文本"]}`。`path` 必须是非绝对、无盘符且不含 `..` 的工作区相对路径，`required_text` 不能为空；不支持的验证类型或不安全路径返回 `400 VALIDATION_ERROR`。验证 Runner 必须从本次编码 Runner 已报告的 local commit 读取最多 1 MiB 的 Git blob；工作树不干净、commit/blob 不存在、超限或缺少任一文本均生成失败证据，不能把未提交文件内容伪装为已提交交付物。
+
+实现 Runner 成功后，质量门禁会冻结当时 active 验收计划 ID、用例 ID、验证配置指纹和编码 local commit 到 `quality_gate_run.policy_snapshot`，并把相同的只读快照传给隔离验证 Runner。验证 Runner 对完整结果（含验收结果）生成 Ed25519 证明；证明载荷绑定 `runner_task_id/status/result_sha256`。服务端只接受签名有效、属于该冻结快照、指纹与 commit 完全匹配、带 `runner://` 证据并且属于**当前 quality gate run** 的 `passed|failed` 结果写入验收运行；`(quality_gate_run_id, case_id)` 由唯一索引约束。验收运行、门禁终态、检查项和审计在同一数据库事务提交，重试复用稳定的验收记录 ID；随后仅以该次门禁的证据计算覆盖、Flaky 和阻断原因。运行期间后来激活的替代计划、历史门禁结果或未提交工作树内容都不得解锁在途门禁。未配置可自动验证的用例仍必须有已通过的人工/外部验收运行，否则返回 `ACCEPTANCE_GATE_BLOCKED`；同一 commit 与输入产生相反结果时返回 `ACCEPTANCE_FLAKY`。
+
+阶段边界：P0 覆盖需求评估、版本归组、协作开发测试、工作项取消、基础反馈归因和可信远程交付，并以 `ready_for_release` 为终点；P1 额外覆盖显式资源声明的并行冲突串行化、冻结 AI 席位容量调度、岗位经验审核/复用和可选部署。本分册同时描述 P0 与 P1 契约，P1 小节会显式标注，不能据此把 P1 当作 P0 阻塞项。
 
 ### 正式需求评估与版本归组
 
@@ -66,13 +79,13 @@ PATCH 请求使用 `{"expected_policy_version":3,"changes":{...}}`；响应至�
   "deployment_config": {"mode": "disabled"},
   "delivery_target": "ready_for_release",
   "role_bindings": [
-    {"role_code": "developer", "actor_mode": "ai", "actor_selector": {"ai_employee_ids": ["ai_employee_dev_01"]}, "executor_profile_id": "executor_codex_01"},
+    {"role_code": "developer", "actor_mode": "ai", "actor_selector": {"ai_employee_ids": ["ai_employee_dev_01"]}, "executor_profile_id": "executor_codex_01", "capacity": 2},
     {"role_code": "tester", "actor_mode": "ai", "actor_selector": {"ai_employee_ids": ["ai_employee_test_01"]}, "executor_profile_id": "executor_test_01"}
   ]
 }
 ```
 
-`delivery_target` 允许 `ready_for_release | deployed`，默认 `ready_for_release`；P1 能力标志 `RD_COLLABORATION_DEPLOYMENT_ENABLED` 关闭时，创建/激活 `deployed` 策略返回 `RD_EXECUTION_POLICY_INVALID`，P0 策略和工作台不依赖部署代码。标志开启后，`deployed` 仍须通过现有发布评估、资源预检和人工确认。`experience_reuse_config` 属于同一策略 Schema；P0 或 P1 能力标志关闭时允许省略并规范化为上述安全默认值，只有 `RD_ROLE_EXPERIENCE_ENABLED=true` 且冻结配置 `enabled=true` 才允许注入经验。字段约束为 `min_confidence 0..1`、正整数 `max_items/max_context_tokens/max_age_days`、显式信任域数组和默认必须为 true 的独立审核；空信任域表示 deny-all，不解释为通配。`policy_compatibility` 支持 `same_policy_version | same_policy_schema`，默认前者：前者要求经验来源与当前运行的 `policy_id/policy_version` 完全相同；后者仍要求同业务大脑、同产品和相同 `schema_version`，且经验约束不能比当前冻结策略更宽，禁止跨产品复用。审核人与任一来源反馈生产者的隔离始终强制；`require_independent_reviewer=true` 还要求审核岗位/席位与所有来源岗位/席位分离，false 仅取消这层组织隔离，不能允许来源生产者自审。多需求合并时 `enabled` 取 AND、`min_confidence` 取最大、容量/时效上限取最小、信任域取交集、兼容规则取更严格值，`require_independent_reviewer` 取 OR。保存及激活前整体校验岗位、执行器、预算、门禁、Git、经验复用与风险配置。运行时把规范化策略独立冻结到 `rd_task_executor_policy_snapshots`，字段为 `id/policy_id/policy_version/parent_snapshot_id/snapshot_kind/resolution_context_key/resolution_revision/schema_version/content_hash/payload_json/created_by/created_at`。除 `parent_snapshot_id` 仅允许 base 为空外，其余身份、Schema、哈希和 payload 字段均为 NOT NULL。基础快照使用 `snapshot_kind=base/resolution_context_key=policy:{policy_id}:version:{policy_version}/resolution_revision=0/parent_snapshot_id=null`；评估自动收紧生成 `snapshot_kind=assessment_resolved` 的派生快照，以 `assessment:{assessment_id}` 作为 context key、以 1–2 作为收紧轮次，并要求 parent 非空且父子策略 ID/版本一致。协作启动再生成 `snapshot_kind=version_resolved/resolution_context_key=version:{version_id}:scope:{scope_version}/resolution_revision=1` 的运行快照，以同策略版本 base 为 parent，并通过 `rd_task_executor_policy_snapshot_sources` 按 requirement 唯一地关联每个需求的 final/effective 快照。唯一键为 `policy_id + policy_version + snapshot_kind + resolution_context_key + resolution_revision`；相同身份和哈希幂等复用、不同哈希冲突，不同评估可安全产生不同 final payload，但必须先确定性合并为单一 version_resolved payload 才能启动运行。
+`delivery_target` 允许 `ready_for_release | deployed`，默认 `ready_for_release`；P1 能力标志 `RD_COLLABORATION_DEPLOYMENT_ENABLED` 关闭时，创建、激活或重新启用 `deployed` 策略返回 `RD_COLLABORATION_DEPLOYMENT_DISABLED`。关闭后仅允许将已启用的 deployed 策略安全停用，不能新建“禁用的 deployed 策略”作为绕过路径；P0 策略和工作台不依赖部署代码。标志开启后，`deployed` 仍须通过现有发布评估、资源预检和人工确认。`experience_reuse_config` 属于同一策略 Schema；P0 或 P1 能力标志关闭时允许省略并规范化为上述安全默认值，只有 `RD_ROLE_EXPERIENCE_ENABLED=true` 且冻结配置 `enabled=true` 才允许注入经验。字段约束为 `min_confidence 0..1`、正整数 `max_items/max_context_tokens/max_age_days`、显式信任域数组和默认必须为 true 的独立审核；空信任域表示 deny-all，不解释为通配。`policy_compatibility` 支持 `same_policy_version | same_policy_schema`，默认前者：前者要求经验来源与当前运行的 `policy_id/policy_version` 完全相同；后者仍要求同业务大脑、同产品和相同 `schema_version`，且经验约束不能比当前冻结策略更宽，禁止跨产品复用。审核人与任一来源反馈生产者的隔离始终强制；`require_independent_reviewer=true` 还要求审核岗位/席位与所有来源岗位/席位分离，false 仅取消这层组织隔离，不能允许来源生产者自审。多需求合并时 `enabled` 取 AND、`min_confidence` 取最大、容量/时效上限取最小、信任域取交集、兼容规则取更严格值，`require_independent_reviewer` 取 OR。保存及激活前整体校验岗位、执行器、预算、门禁、Git、经验复用与风险配置。运行时把规范化策略独立冻结到 `rd_task_executor_policy_snapshots`，字段为 `id/policy_id/policy_version/parent_snapshot_id/snapshot_kind/resolution_context_key/resolution_revision/schema_version/content_hash/payload_json/created_by/created_at`。除 `parent_snapshot_id` 仅允许 base 为空外，其余身份、Schema、哈希和 payload 字段均为 NOT NULL。基础快照使用 `snapshot_kind=base/resolution_context_key=policy:{policy_id}:version:{policy_version}/resolution_revision=0/parent_snapshot_id=null`；评估自动收紧生成 `snapshot_kind=assessment_resolved` 的派生快照，以 `assessment:{assessment_id}` 作为 context key、以 1–2 作为收紧轮次，并要求 parent 非空且父子策略 ID/版本一致。协作启动再生成 `snapshot_kind=version_resolved/resolution_context_key=version:{version_id}:scope:{scope_version}/resolution_revision=1` 的运行快照，以同策略版本 base 为 parent，并通过 `rd_task_executor_policy_snapshot_sources` 按 requirement 唯一地关联每个需求的 final/effective 快照。唯一键为 `policy_id + policy_version + snapshot_kind + resolution_context_key + resolution_revision`；相同身份和哈希幂等复用、不同哈希冲突，不同评估可安全产生不同 final payload，但必须先确定性合并为单一 version_resolved payload 才能启动运行。
 
 快照表由数据库触发器拒绝 UPDATE/DELETE，应用运行角色只授予 INSERT/SELECT；`policy_id`、父快照和所有消费者外键使用 `ON DELETE RESTRICT`。行内 kind-specific CHECK 要求 base parent 为空/revision 0，assessment_resolved parent 非空/revision 1..2，version_resolved parent 非空/revision 1。来源关系只按 `snapshot_id + requirement_id` 唯一；不同需求允许共同引用同一个 final/effective base 快照，不能对 `snapshot_id + source_snapshot_id` 建唯一约束。由于集合完整性和跨表同策略版本不能由 CHECK 实现，使用 `DEFERRABLE INITIALLY DEFERRED` constraint trigger 在协作启动事务提交时校验：运行不可变需求范围非空；每条范围行恰有一个同 requirement 的来源；来源无多余 requirement；source_count 等于范围行数；目标/来源策略 ID/版本一致；requirement revision、accepted assessment 和 final/effective snapshot 对应。来源关系和运行范围行均禁止 UPDATE/DELETE。策略 DELETE 在存在任何快照时返回 `409 RD_POLICY_IN_USE`，应改用停用。评估的 initial/final/effective 字段、岗位意见、协作运行、岗位反馈、经验候选及经验来源关联表都必须使用真实外键；运行只能引用 version_resolved 快照。策略缺失或无效返回 `RD_EXECUTION_POLICY_REQUIRED/INVALID`，快照缺失、哈希不一致或 Schema 无法读取返回 `RD_POLICY_SNAPSHOT_INVALID`，不得走策略外执行路径或用当前策略重算历史。
 
@@ -87,23 +100,100 @@ GET/POST/PATCH /api/delivery/rd-executor-profiles
 POST           /api/product-versions/{version_id}/collaboration-runs
 POST           /api/product-versions/{version_id}/collaboration-runs/restart
 POST           /api/product-versions/{version_id}/scope-change-requests
+GET            /api/product-versions/{version_id}/dashboard
 GET            /api/delivery/rd-scope-change-requests/{scope_change_request_id}
 GET            /api/requirements/{requirement_id}/collaboration-run
 GET            /api/delivery/rd-collaboration-runs/{run_id}
 GET            /api/delivery/rd-collaboration-runs/{run_id}/work-items
+GET            /api/delivery/decision-requests/{decision_request_id}
 POST           /api/delivery/rd-work-items/{work_item_id}/claim
 POST           /api/delivery/rd-work-items/{work_item_id}/submit
 POST           /api/delivery/rd-work-items/{work_item_id}/review
 POST           /api/delivery/rd-work-items/{work_item_id}/cancel
+POST           /api/delivery/rd-work-items/{work_item_id}/resume
 POST           /api/delivery/decision-requests/{decision_request_id}/decide
 POST           /api/delivery/decision-requests/{decision_request_id}/answers
 ```
 
 `rd-roles` 管理独立于系统 RBAC 的动态研发岗位；`rd-ai-employees` 管理独立于执行器的稳定 AI 数字员工身份、能力标签和人格版本；`rd-executor-profiles` 管理模型/Runner 运行能力。协作席位通过 `subject_type=ai_employee|human_user` 绑定 AI 数字员工或真人账号，AI 席位另行冻结 `executor_profile_id`。P0 真人选择只接受显式 `user_ids`，AI 选择只接受显式 `ai_employee_ids`，且调用时仍校验状态、系统权限或服务身份、产品范围、工作项席位和策略绑定。产品版本是协作聚合根：同一版本最多一个非终态运行。首次创建要求版本为 `planning`、至少包含一条 `planned` 需求、纳入需求最新评估均为 accepted，服务端锁定版本并冻结范围、策略、需求、岗位、员工和执行器快照，然后推进版本为 `active`。失败或取消的运行保持终态不可变；版本保持失败发生时的 `active|testing` 阶段，只能通过 restart 命令创建新一代运行。需求 GET 端点只定位所属版本活动或最近运行，不创建第二个运行。
 
+启动提交后，执行 Worker 会为 `status=planning/plan_version=0` 的运行调用统一模型网关，向模型提供**脱敏的冻结**需求修订、验收标准、仓库范围、策略摘要和有效岗位席位。模型只能返回 `work_items/dependencies` 结构化建议；实现类工作项的 `input_contract.resource_claims[]` 必须包含 `repository_id/path/access(read|write)`。确定性服务随后校验每个 `requirement_id` 均在冻结范围内、岗位存在且具备容量、负责人和审核人分离、依赖无环、资源声明合法及状态与计划版本可写；同仓库重叠路径的无序 write/write 声明按稳定优先级补充 `finish_to_start` 依赖并把冲突证据写入两个工作项，才在同一计划写入中激活运行并令根工作项进入 `ready`。模型不能选择执行器、修改策略、写状态、扩大范围、授权或放行风险；模型网关仅记录 purpose、模型、Token、延迟、状态和错误等脱敏元数据，不保存提示词或完整输出。网关不可用或提案无效时不生成本地兜底 DAG，也不伪造 `waiting_human`（运行只能从执行阶段暂停）；运行保持 `planning`，待网关恢复后由 Worker 重试，或由具备 `delivery.rd_collaboration.plan` 权限的人员提交经审核的计划。
+
 权限点分别为 `delivery.rd_roles.manage`、`delivery.rd_ai_employees.manage`、`delivery.rd_executor_profiles.manage`、`delivery.requirement_assessments.read/decide`、`delivery.rd_collaboration.read/plan/work`、`delivery.decision_requests.decide/answer` 和 `delivery.rd_role_experiences.read/decide`；策略继续使用 `delivery.rd_executor_policies.manage`，部署继续使用现有部署权限。岗位、员工档案或席位不会自动授予这些权限。
 
-工作项包含 `owner_seat_id/dependencies/input_contract/output_contract/acceptance_criteria/risk_level/status/resume_state/suspended_attempt_id/ai_task_id/reviewer_seat_id/idempotency_key`。依赖满足后才能进入 `ready`，无依赖项可并行；审核或质量门禁失败保留原 attempt，同范围返工进入 `rework_required` 并在下一次领取时创建新 attempt，范围/依赖/负责人变化则创建新计划版本和替代工作项。`blocked/awaiting_human` 保存平台冻结的恢复目标和解除条件；问题解除或决策完成后只能回到校验后的 `ready/running/rework_required/cancelled`。高风险、超权限、冲突、预算超限、门禁失败或部署边界创建 `decision_requests` 并暂停受影响分支。详情响应聚合 DAG、租约、AI 任务/Runner、审核、返工、门禁、Git、预算和角色反馈。
+`GET /api/delivery/rd-collaboration-runs/{run_id}/work-items` 必须先通过既有
+`delivery.rd_collaboration.read` 和运行产品范围校验，再加载该运行的工作项、
+依赖与 attempt 安全摘要。每个工作项返回整数 `active_attempt_count`，其值为该
+工作项 `status=running` 的 attempt 数量；没有活动 attempt 时为 `0`。为支持取消、
+超时和返工治理的可验证恢复，同一响应还返回按不可变 `attempt_no` 升序排列的
+`attempt_history={items,total,truncated}`；`items` 最多包含最近 20 次尝试，
+`total` 是该工作项全部历史尝试数，超过 20 条时 `truncated=true`。
+
+`attempt_history.items[]` 只允许
+`attempt_no/status/ai_task_id/runner_task_id/runner_status/workspace_fingerprint/failure_code/rework_evidence_count/late_result_fenced/fence_event_id/started_at/completed_at`。
+Runner 关联由服务端使用 Runner 任务冻结的内部 attempt 引用反查，只接受
+当前运行 `product_id` 范围内 `task_kind=coding` 的唯一匹配项；不得先加载全局
+Runner 任务再在响应层过滤，客户端也不能提交关联。`ai_task_id` 只取自该唯一
+Runner 关系，不得从历史 attempt 的任意输入 JSON 回退。`workspace_fingerprint`
+只在存在非空 `workspace_root` 时返回 `sha256:<64 lowercase hex>`，不得返回
+原始工作区或 worktree 路径。`failure_code` 和 `fence_event_id` 只接受安全字符
+且长度分别不超过 128/160 字符；时间戳只接受不超过 64 字符的合法 ISO-8601 字符串。
+`late_result_fenced` 只从同一内部 attempt 的持久化
+`work_item.runner_result_fenced` 或 `rd_work_item.runner_result_fenced` 协作事件
+派生，响应不得返回事件 payload。
+
+该投影不返回内部 attempt ID、租约 ID/Token/Hash、执行器档案或员工 ID、幂等
+键、原始 workspace 路径、输入/结果/失败 JSON、返工证据正文、Runner
+request/config/logs/results、Provider 回调、凭据、密钥或任意嵌套值；历史脏数据
+也必须在读取时按相同白名单净化。调用方仍不能把工作项表中不存在的
+`attempt_id` 当作无 attempt 证明。
+
+工作项包含 `owner_seat_id/dependencies/input_contract/output_contract/acceptance_criteria/risk_level/status/resume_state/suspended_attempt_id/ai_task_id/reviewer_seat_id/idempotency_key`。依赖满足后才能进入 `ready`，无依赖项可并行；执行 Worker 自动派发 AI 席位的低/中风险工作项。派发前先按冻结席位容量预检，最终 bundle 事务以不加锁查询取得父运行 ID，再严格按 `rd_collaboration_runs FOR UPDATE -> rd_work_items FOR UPDATE` 的统一聚合锁顺序加锁；两把锁均取得后，重验工作项仍属于该运行、状态与 reservation version/到期边界仍有效、父运行仍为 `running/integrating/verifying`，随后才锁定席位并计数运行中工作项。候选保留后父运行进入 `waiting_human`、终态或其他非活动状态，或工作项已被并发取消时，陈旧派发等待既有父运行锁后返回 `409 RD_WORK_ITEM_STATE_INVALID`，不得形成 `40P01` 锁序死锁，任务、Runner、attempt、事件和审计 bundle 全部不写。达到容量时返回 `409 RD_SEAT_CAPACITY_EXHAUSTED`，自动派发把该项保留 `ready` 并列入 `capacity_deferred_work_item_ids`，不创建 AI 任务或 attempt。审核、质量门禁或当前有效 attempt 的编码 Runner 普通执行失败都会保留原 attempt、原子清除工作项租约并进入 `rework_required`；失败任务、attempt、协作事件和审计会作为返工证据保留，下一次领取只能创建新 attempt。`timed_out` 的编码 Runner 还必须按该任务冻结 `autonomy_config.max_iterations` 统计自动恢复次数：达到上限时，同一事务保存失败任务、attempt、事件、审计和 `runner_timeout_recovery` 决策，把工作项置为 `waiting_human/resume_state=ready`，不得再自动派发；指定真人只能选择 `retry_after_human_confirmation`（恢复 `ready`，随后由 Worker 创建新 attempt）或 `cancel_work_item`。策略快照不可变，增加 `timeout_seconds` 只能作用于后续协作代次。范围、依赖或负责人变化则创建新计划版本和替代工作项。`blocked/awaiting_human` 保存平台冻结的恢复目标和解除条件；问题解除或决策完成后只能回到校验后的 `ready/running/rework_required/cancelled`。高风险工作项会原子创建 `high_risk_ai_dispatch` 决策并暂停；其冻结选项固定为 `approve_dispatch`（指定真人确认后由 Worker 派发）和 `cancel_work_item`（取消该工作项），客户端不得伪造或提交 `reject_dispatch` 等第三种选项。超权限、冲突、预算超限、门禁失败或部署边界同样创建 `decision_requests` 并暂停受影响分支。详情响应聚合 DAG、租约、AI 任务/Runner、审核、返工、门禁、Git、预算和角色反馈。
+
+#### 迭代版本总览：协同入口与安全摘要
+
+```http
+GET /api/product-versions/{version_id}/dashboard
+```
+
+产品版本总览是研发交付流程的总入口：它汇总版本范围、需求/任务、质量与 Git 证据、Bug、待发布信息，并在调用者同时具备关联产品范围及研发协同读取或规划权限时返回 `rd_collaboration`。该字段只返回可安全展示的协同摘要，不返回冻结策略 payload、提示词、执行器密钥、工作项输出正文或人工决策选项。
+
+```json
+{
+  "data": {
+    "version": {"id": "version_001", "scope_version": 7},
+    "rd_collaboration": {
+      "action": {"type": "continue", "label": "继续研发协同", "run_id": "rd_run_001"},
+      "active_run": {
+        "id": "rd_run_001",
+        "status": "waiting_human",
+        "run_generation": 1,
+        "scope_version": 7,
+        "delivery_target": "ready_for_release",
+        "role_codes": ["developer", "tester"],
+        "seat_count": 2,
+        "capacity": {"frozen": 2, "used": 1, "available": 1},
+        "total_work_item_count": 6,
+        "blocked_work_item_count": 1,
+        "waiting_human_work_item_count": 1,
+        "pending_decision_count": 1,
+        "parallel_conflict_count": 1
+      }
+    }
+  },
+  "trace_id": "trace_version_dashboard_001"
+}
+```
+
+`action.type` 只允许 `start | continue | restart`：无运行时为 `start`；存在非终态运行时为 `continue`；最新运行已 `failed|cancelled|completed` 时为 `restart`。`capacity` 是运行冻结的 active AI 席位总容量、运行中工作项占用和可用值；`parallel_conflict_count` 是本计划已持久化并串行化的资源冲突数，二者均为安全汇总值。前端必须从该动作进入协同工作台：`start/restart` 使用版本当前 `scope_version` 和新的 `request_id` 调用协作命令，`continue` 只携带返回的 `run_id` 打开详情；不得要求用户手工输入版本 ID、范围版本或绕过版本冻结。总览其余交付阶段继续通过后端 `delivery_stage_overview` 和 blocker 的 `action_*` 字段提供对应快捷入口。无协同读取/规划权限时 `rd_collaboration` 为 `null` 或省略，其他版本总览数据仍按既有产品范围规则返回。该快捷入口不会调用部署 API；`delivery_target=ready_for_release` 的运行在远程提交与质量门禁完成后停在待发布。
+
+#### 查询人工决策
+
+```http
+GET /api/delivery/decision-requests/{decision_request_id}
+```
+
+调用者须具备 `delivery.rd_collaboration.read` 和关联产品范围。成功响应的 `data` 是冻结的决策记录，至少包含 `id/status/version/prompt/reason/options_json/expires_at/timeout_policy/escalation_target_selector` 与关联聚合引用；`options_json` 中的 `code/label/input_schema` 是决定接口唯一允许提交的选项和输入契约。记录不存在返回 `404 RESOURCE_NOT_FOUND`，无产品范围返回权限错误；客户端只读该版本并在提交时回传 `version`，不能根据本地状态生成或改写选项。
 
 #### 创建协作运行
 
@@ -151,6 +241,18 @@ POST /api/product-versions/{version_id}/collaboration-runs
   "trace_id": "trace_rd_start_001"
 }
 ```
+
+#### 生成或提交工作项计划
+
+```http
+POST /api/delivery/rd-collaboration-runs/{run_id}/generate-plan
+POST /api/delivery/rd-collaboration-runs/{run_id}/plan
+POST /api/delivery/rd-collaboration-runs/{run_id}/replan
+```
+
+`generate-plan` 不接收客户端计划体。平台只把该运行已冻结的需求范围、策略快照、岗位席位和交付终点传给统一模型网关，要求返回受限 JSON DAG；随后仍由服务端校验需求不得逃逸范围、岗位必须来自冻结席位、审核人与负责人分离、依赖无环、实现项写入资源声明及策略/经验边界。模型不拥有状态迁移、权限、执行器选择、风险批准或远程推送权限。任一模型调用或确定性校验失败，运行继续保持 `planning`，不写入部分工作项，调用方修复后可安全重试。
+
+`plan` 与 `replan` 接收同一 `work_items/dependencies` Schema，供授权人员在模型建议不可用或需要明确修订时提交方案；它们走与 `generate-plan` 完全相同的持久化校验。三者均要求 `delivery.rd_collaboration.plan`、关联产品范围，且只允许未形成初始计划的 `planning` 运行。成功响应返回 `status=planned`、`plan_version`、持久化后的 `work_items/dependencies` 与 `trace_id`；再次规划必须经受控范围或运行代次流程，不能改写已冻结范围。定时作业定义、调度和运行历史不受该按需 API 影响。
 
 #### 受控调整协作范围
 
@@ -405,6 +507,24 @@ POST /api/delivery/rd-work-items/{work_item_id}/cancel
 
 高风险、已有运行中下游、会扩大取消范围或策略要求人工确认时，不直接完成取消，但必须先安全暂停执行：同一事务把工作项置为 `awaiting_human`、撤销活动租约、把当前 attempt 标记为 `suspended_for_decision`，并写 Runner cancellation Outbox；迟到结果同样隔离。人工批准取消后再原子完成取消；人工拒绝取消或选择继续时，旧 attempt/lease 不复活，服务端重新校验权限、依赖、预算和工作区后把工作项推进到 `ready`，下一次 claim 使用新版本、新幂等键、新 attempt 和新 lease。返回 `202`、decision request 和暂停 Outbox。成功或幂等重放响应返回 `work_item/attempt/ai_task/review/run/dependency_recalculation/runner_cancellation_outbox_id/decision_request/next_state/idempotent_replay/trace_id`。终态项返回 `RD_WORK_ITEM_STATE_INVALID`，版本冲突返回 `RD_VERSION_CONFLICT`，需要人工决策但无法创建请求时返回 `RD_DECISION_REQUIRED`；事务任一步失败不得留下部分取消。
 
+#### 从已取消工作项恢复返工
+
+```http
+POST /api/delivery/rd-work-items/{work_item_id}/resume
+```
+
+当超时治理或 Runner 配置已修复、且人工决定继续交付时，具备 `delivery.rd_collaboration.plan` 和产品范围的人员可显式恢复已取消工作项：
+
+```json
+{
+  "reason": "已修复 Runner 超时治理，继续验证该工作项",
+  "version": 8,
+  "idempotency_key": "resume:rd_work_item_001:v8"
+}
+```
+
+该命令只接受父运行仍处于 `running/integrating/verifying` 的 `cancelled` 工作项，并在同一事务锁定运行后锁定工作项、确认全部关联 AI Task/Runner 已为终态、清空当前 `ai_task_id` 与租约、写入 `work_item.rework_resumed` 协作事件和审计，再将工作项置为 `rework_required`。旧 attempt、旧 AI Task、Runner 任务和隔离工作区产物保持不可变，不会被复活或覆盖；执行 Worker 后续派发时才会创建新的 attempt、任务、Runner lease 和隔离工作区。状态或版本冲突统一返回 `RD_WORK_ITEM_STATE_INVALID` / `RD_VERSION_CONFLICT`。
+
 #### 处理人工决策
 
 ```http
@@ -509,7 +629,7 @@ POST /api/delivery/rd-role-experiences/{experience_id}/decide
 | 409 | `RD_WORK_ITEM_NOT_READY` | 依赖、席位、权限、预算或工作区条件未满足，不能领取。 |
 | 409 | `RD_WORK_ITEM_LEASE_HELD` | 工作项已有未过期租约；返回 holder 摘要和过期时间。 |
 | 409 | `RD_WORK_ITEM_LEASE_EXPIRED` | claim 重放或 submit 使用的租约已过期、已回收或 token 不匹配，不创建新 attempt、不接受迟到结果。 |
-| 409 | `RD_WORK_ITEM_STATE_INVALID` | 工作项已终态或当前状态不允许取消、提交或审核。 |
+| 409 | `RD_WORK_ITEM_STATE_INVALID` | 工作项已终态、当前状态不允许取消/提交/审核，或最终派发时父协作运行已暂停或不再处于活动执行阶段。 |
 | 409 | `RD_DECISION_REQUIRED` | 当前工作项操作必须转人工决策，但决策请求未成功创建。 |
 | 409 | `RD_DECISION_EXPIRED` | 决策请求已过期、已替代或不再绑定当前暂停聚合。 |
 | 422 | `RD_DECISION_INPUT_INVALID` | decide 的 input 或 answers 的 answer/evidence 不满足冻结 Schema；返回字段级问题且不写部分状态。 |
@@ -522,6 +642,9 @@ POST /api/delivery/rd-role-experiences/{experience_id}/decide
 | 409 | `RD_POLICY_RESOLUTION_LIMIT` | 策略自动收紧达到轮次上限仍不一致；评估保持 `waiting_human`，`details` 返回 `resolution_round/max_resolution_rounds/decision_request_id/retryable=false/next_action=resolve_policy_decision`。 |
 | 409 | `RD_POLICY_IN_USE` | 策略已有不可变快照或运行引用，不能删除；可将策略停用。 |
 | 409 | `RD_POLICY_SNAPSHOT_INVALID` | 快照缺失、内容哈希不一致或 `schema_version` 不受支持；失败关闭并要求人工迁移。 |
+| 409 | `RD_COLLABORATION_DEPLOYMENT_DISABLED` | P1 协作部署能力标志关闭时创建、激活或重启 deployed 策略，或带协作运行创建部署单。 |
+| 409 | `RD_DELIVERY_EVIDENCE_INCOMPLETE` | 协作运行不是带可信交付证据的 deployed-target `ready_for_release` 边界，或启动时该边界已失效。 |
+| 409 | `RD_DEPLOYMENT_SCOPE_MISMATCH` | 部署单产品、版本或需求集合与协作运行冻结范围不完全一致。 |
 | 409 | `RD_COLLABORATION_REQUIRED` | v2 研发写入被旧需求推进或公开 AI 任务创建/启动/重试/取消入口调用；`details` 固定返回 `entrypoint/retryable=false/next_action`，并按资源阶段返回可空的 `requirement_id/assessment_url/version_id/collaboration_run_id/work_item_id`。尚未评估或组版时 run/work-item 允许为 null，next_action 指向评估或版本协作；已关联任务时必须返回 run/work-item 并指向工作项命令。任务、Review、attempt、工作项和运行均不修改。 |
 | 423 | `RD_UPGRADE_MAINTENANCE` | 研发写命令在 draining/cutover_locked 期间被围栏阻止；返回当前 mode/version，定时作业不使用此错误。 |
 | 409 | `RD_UPGRADE_STATE_INVALID` | 围栏转换、cutover 或最终解除的活动量、备份、Schema、健康、cleanup、Worker 或冒烟前置条件不满足。 |
@@ -530,9 +653,42 @@ POST /api/delivery/rd-role-experiences/{experience_id}/decide
 
 集成工作项通过 Outbox 推送版本开发分支或创建/更新 MR/PR，并保存 repository/provider、工作分支、版本开发分支、目标分支、local/remote commit SHA、MR/PR ID 和状态、Outbox ID、执行身份、时间、对账状态与质量证据。`record_ready_for_release_evidence` 只验证每个必需仓库已有对账成功的远程证据，不在完成接口内临时执行 push，并把产品版本推进到 `ready_for_release`。随后 `finalize_ready_for_release_target` 按冻结策略分支：`delivery_target=ready_for_release` 时把运行推进为 `completed(completion_reason=ready_for_release)`；`delivery_target=deployed` 时运行保持非终态 `ready_for_release`，等待 P1 部署域继续推进，不写 `completion_reason`、不创建部署单。P0 能力标志关闭时 deployed 策略不能存在，因此 P0 测试只覆盖第一分支，但完成服务不得无条件关闭运行。
 
+`GET /api/delivery/rd-collaboration-runs/{run_id}` 在既有
+`delivery.rd_collaboration.read` 权限和运行产品范围校验通过后，返回
+`git_deliveries={items,total}`。每项只投影可信交付记录的
+`id/work_item_id/work_item_type/repository_id/provider/working_branch/local_commit_sha/remote_commit_sha/reconciliation_id/reconciliation_status/verified_at/evidence_hash/reconciliation_evidence_hash/test_evidence`；
+`reconciliation_status` 仅为 `pending | reconciled`。`pending` 记录的远程
+SHA、对账 ID、对账证据哈希和验证时间为空；`reconciled` 记录来自签名已验证且
+已持久化的 Provider Inbox 事实。响应不返回 Outbox、工作区或 worktree 路径、
+推送审批、Runner 身份、Provider 回调 ID/哈希/上下文、凭据、Token 或原始
+payload，也不接受客户端提交远程 SHA 或对账状态。
+
+签名 Git 回调包含 `ai_brain.rd_delivery_id` 时，服务端先按该 ID 读取不可变
+交付记录，并使用其中冻结的 `product_id/repository_id/provider` 选择仓库；随后才
+校验回调中的仓库身份、工作分支和远程 Commit。同一 GitHub/GitLab 仓库可被多个
+产品配置，但不得按仓库列表顺序选择第一条；交付不存在、Provider/仓库/分支不匹配
+时返回交付证据不匹配且不能生成对账记录。`external_event_inbox` 在验签接收时保存的
+`_context` 不可修改；映射配置修复后由 Provider 使用新的 Delivery ID 重发，历史
+失败事件保留审计，不允许通过重试改写其冻结上下文。
+
+原生 Runner 终态结果兼容顶层 JSON 以及安装包写入的 `result` /
+`parsed_output` 包装；平台只从首个含 `git_delivery` 的对象采信
+`local_commit_sha`、严格匹配 `rd/<run-id>/<work-item-id>` 的
+`working_branch`，以及白名单内的本地 `test_evidence`。仓库、工作区和执行来源
+仍以冻结策略与任务上下文为准。任何层级中自报的 `remote_commit_sha`、对账、
+Provider 回调或签名字段均忽略且不持久化，远程事实仍只能来自签名已验证并已落库
+的 Provider Inbox。`test_evidence` 不允许任意嵌套结构：`status` 仅接受
+`passed | failed | skipped`，`suite` 仅接受不超过 128 字符的
+ASCII 标识符（字母、数字、`.`、`_`、`:`、`/`、`-`），
+`duration_ms/failed_count/passed_count/test_count` 仅接受
+`0..2147483647` 的整数且布尔值不视为整数。对象、数组、超长字符串、未知枚举、
+负数、浮点数、超限值以及不在白名单中的字段在 Runner 写入与历史记录读取投影
+两层均丢弃，不能借白名单字段嵌套凭据、Token、Authorization、Cookie、Secret
+或原始 payload。
+
 #### P1 策略控制的可选部署边界
 
-只有版本已具备上述可信交付证据、协作运行处于 `ready_for_release`、策略快照明确 `delivery_target=deployed`、现有部署资源/权限/回滚/质量门禁均通过且人工发布确认完成时，协作器才可调用既有部署域 API 创建部署请求，并把运行推进为 `deploying`；本分册不新增第二套部署接口。拒绝、失败或回滚不抹除 P0 交付事实，版本保持或返回 `ready_for_release`，运行也回到 `ready_for_release` 等待处理；部署成功后运行进入 `completed(completion_reason=deployed)`。
+只有版本已具备上述可信交付证据、协作运行处于 `ready_for_release`、策略快照明确 `delivery_target=deployed`、现有部署资源/权限/回滚/质量门禁均通过且人工发布确认完成时，才可在既有 `POST /api/devops/deployments` 请求中携带可选 `collaboration_run_id`。服务端必须在创建和启动时分别校验 P1 开关、运行的产品/版本、冻结需求集合、可信证据 ID/哈希和运行状态；创建时把运行外键和证据关联写入部署单门禁摘要及审计，启动时将部署请求/运行/步骤/Outbox/需求变更与协作运行、产品版本进入 `deploying` 放在同一持久化事务。客户端、LLM 或协作器都不能跳过已有 `deployment.create`、`deployment.execute`、产品范围和人工门禁。默认不携带该字段的 P0 部署流程不变，本分册不新增第二套部署接口。拒绝、失败、取消或回滚不抹除 P0 交付事实，版本保持或返回 `ready_for_release`，运行也回到 `ready_for_release` 等待处理；部署成功后运行进入 `completed(completion_reason=deployed)`。
 
 ### 一次性升级控制
 
@@ -540,6 +696,7 @@ POST /api/delivery/rd-role-experiences/{experience_id}/decide
 GET  /api/system/rd-collaboration-upgrade/preflight
 POST /api/system/rd-collaboration-upgrade/maintenance-fence
 POST /api/system/rd-collaboration-upgrade/cutover
+POST /api/system/rd-collaboration-upgrade/drain-cancel/{work_item_id}
 ```
 
 维护围栏请求体：
@@ -548,15 +705,14 @@ POST /api/system/rd-collaboration-upgrade/cutover
 {
   "mode": "draining",
   "reason": "研发协同 2.0 契约切换",
-  "version": 3,
-  "expected_schema_version": 1,
-  "health_marker": null
+  "expected_version": 3,
+  "expected_schema_version": 1
 }
 ```
 
-仅系统管理员可调用。`preflight` 是围栏外可重复执行的只读建议检查，不改变写路径。围栏请求使用 `mode=disabled|draining|cutover_locked`、`reason`、`version`、`expected_schema_version` 和可选 `health_marker`，不再使用模糊布尔 `enabled`。从 `disabled` 进入 `draining` 后，需求 approve/reject/direct-generate、AI 任务 start/retry、策略/协作/经验写入和 Runner 新领取返回 `423 RD_UPGRADE_MAINTENANCE`；已领取工作可提交终态回写，在途事务可以收敛，系统管理员可通过专用 drain 服务受控取消并记录审计，普通任务 cancel 仍被围栏阻断；定时作业运行不受影响。待活动 AI task、Agent Loop、Runner lease 和协作命令归零并生成备份标记后，服务端原子把围栏推进到 `cutover_locked`，随后重新执行锁内 preflight。cutover 只有在锁内 preflight 无阻断、备份确认、Schema 109 已应用且围栏为 `cutover_locked` 时执行策略转换、旧 draft 取消和 Schema v2 激活；新应用健康标记成功后才允许执行清理迁移 110。
+仅系统管理员可调用。`preflight` 是围栏外可重复执行的只读建议检查，不改变写路径；任何 active 旧策略缺少非空统一 `strategy_config` 时固定返回 `RD_UPGRADE_POLICY_CONVERSION_REQUIRED`，平台不臆测岗位、真人/AI 账号或执行器映射，管理员必须先通过唯一的统一策略 API 完成转换，再进入 `draining`。maintenance-fence 只接受 `mode=disabled|draining`、`reason`、`expected_version` 和可选 `expected_schema_version`，不再使用模糊布尔 `enabled` 或客户端直接锁定围栏。`drain-cancel/{work_item_id}` 必须提供 `reason/version/idempotency_key`，只在 `draining` 中由管理员取消既有工作项，且不会领取或创建新工作；高风险工作仍进入既有人工取消决策。从 `disabled` 进入 `draining` 后，需求 approve/reject/direct-generate、AI 任务 start/retry、策略/协作/经验写入和 Runner 新领取返回 `423 RD_UPGRADE_MAINTENANCE`；已领取工作可提交终态回写，在途事务可以收敛，普通 v2 工作项 cancel 仍被围栏阻断，非协作历史 draft 仍通过既有任务取消路径收敛；定时作业运行不受影响。待活动 AI task、Agent Loop、Runner lease 和协作命令归零并生成备份标记后，管理员调用 cutover 的 `action=lock`，请求必须带 `backup_marker/expected_version/v2_api_version/v2_worker_version/v2_graph_version`；服务端在同一状态转换内重跑锁内 preflight 并推进到 `cutover_locked` 和 Schema v2。新应用健康与两类写入冒烟完成后，调用 `action=record_health` 带同一组版本、`health_marker/smoke_test` 记录证据；只有显式 cleanup 成功后才允许解除围栏。
 
-在 `draining` 且 `rd_collaboration_schema_version < 2`、cleanup 尚未开始时，管理员可通过同一 maintenance-fence 端点提交 `mode=disabled/reason/version` 中止窗口；服务端乐观锁更新、写入 abort 审计并恢复旧写路径。围栏 `version` 过期统一返回 `RD_VERSION_CONFLICT`；其他转换或前置条件不满足返回 `RD_UPGRADE_STATE_INVALID`。进入 `cutover_locked`、Schema v2 已激活或 cleanup 已开始后，任何提前降级到 `disabled` 都返回 `409 RD_UPGRADE_ABORT_NOT_ALLOWED`，只能修复后向前重试。最终解除围栏同样使用 `mode=disabled`，但必须同时满足 Schema v2 已激活、迁移 110 已成功、v2 API 与协同 Worker 图版本一致、健康标记有效、v2 评估/协作写入冒烟检查通过。解除后新写路径恢复，旧 approve/generate/batch-delivery-advance/AI-task-create/start 写路径仍返回迁移错误。锁内预检、健康、清理、Worker 或冒烟检查任一步失败都保持 `cutover_locked` 并允许幂等重试。
+在 `draining` 且 `rd_collaboration_schema_version < 2`、cleanup 尚未开始时，管理员可通过同一 maintenance-fence 端点提交 `mode=disabled/reason/expected_version` 中止窗口；服务端乐观锁更新、写入 abort 审计并恢复旧写路径。围栏版本过期统一返回 `RD_VERSION_CONFLICT`；其他转换或前置条件不满足返回 `RD_UPGRADE_STATE_INVALID`。进入 `cutover_locked`、Schema v2 已激活或 cleanup 已开始后，任何提前降级到 `disabled` 都返回 `409 RD_UPGRADE_ABORT_NOT_ALLOWED`，只能修复后向前重试。最终解除围栏同样使用 `mode=disabled`，但必须同时满足 Schema v2 已激活、未注册启动迁移器的 `121_requirement_driven_rd_cutover.sql` 已由显式脚本成功执行、v2 API 与协同 Worker 图版本一致、健康标记有效、v2 评估/协作写入冒烟检查通过。该 cleanup 仅删除旧研发命令幂等记录；物理列收缩需要独立保留期评审。解除后新写路径恢复，旧 approve/generate/batch-delivery-advance/AI-task-create/start 写路径仍返回迁移错误。锁内预检、健康、清理、Worker 或冒烟检查任一步失败都保持 `cutover_locked` 并允许幂等重试。
 
 ### 需求管理
 

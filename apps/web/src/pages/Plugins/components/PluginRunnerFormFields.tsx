@@ -70,6 +70,30 @@ export function PluginRunnerFormFields({ editingRunner }: { editingRunner: boole
           );
         }}
       </Form.Item>
+      <Typography.Text strong>可信证明</Typography.Text>
+      <Space wrap>
+        <Form.Item
+          extra="不同的编码、验证或部署 Runner 必须使用不同的信任边界。"
+          label="信任边界 ID"
+          name="trust_boundary_id"
+        >
+          <Input placeholder="例如：ai-brain-coding-boundary" style={{ width: 280 }} />
+        </Form.Item>
+        <Form.Item
+          extra="本地安装包首次启动会用 Runner Token 注册公钥；审核指纹后才可激活。"
+          label="可信证明状态"
+          name="attestation_status"
+        >
+          <Select
+            options={[
+              { label: '待激活（推荐）', value: 'pending' },
+              { label: '已激活', value: 'active' },
+              { label: '已撤销', value: 'revoked' },
+            ]}
+            style={{ width: 190 }}
+          />
+        </Form.Item>
+      </Space>
       <Typography.Text strong>执行器命令配置</Typography.Text>
       <Space wrap>
         <Form.Item label="Codex 命令" name="codex_command">
@@ -91,16 +115,16 @@ export function PluginRunnerFormFields({ editingRunner }: { editingRunner: boole
           <Select options={aiExecutorRunnerTargetOsOptions} style={{ width: 180 }} />
         </Form.Item>
         <Form.Item noStyle shouldUpdate={(prev, current) => prev.package_arch !== current.package_arch}>
-          {({ getFieldValue }) => {
-            const selectedArch = getFieldValue('package_arch');
+          {() => {
             return (
               <Form.Item label="CPU 架构" name="package_arch" rules={[{ required: true, message: '请选择 CPU 架构' }]}>
                 <Select
                   labelRender={({ value }) =>
                     aiExecutorRunnerArchOptions.find((option) => option.value === value)?.label ?? String(value)
                   }
-                  options={aiExecutorRunnerArchOptions.filter((option) => option.value !== selectedArch)}
+                  options={aiExecutorRunnerArchOptions}
                   style={{ width: 250 }}
+                  virtual={false}
                 />
               </Form.Item>
             );
@@ -123,9 +147,18 @@ export function PluginRunnerFormFields({ editingRunner }: { editingRunner: boole
           rows={3}
         />
       </Form.Item>
-      <Form.Item label="Runner Token" name="runner_token">
-        <Input.Password placeholder={editingRunner ? '留空表示不修改 Token' : '留空自动生成'} />
-      </Form.Item>
+      {editingRunner ? (
+        <Form.Item label="Runner Token">
+          <Typography.Text type="secondary">
+            Token 不在编辑页展示。需要替换凭据时，请关闭本窗口，在列表中点击“轮换”，然后复制
+            {' '}<code>AI_BRAIN_RUNNER_TOKEN=...</code>{' '}到本机 Runner 的 <code>ai-brain-runner.env</code>。
+          </Typography.Text>
+        </Form.Item>
+      ) : (
+        <Form.Item label="Runner Token（可选）" name="runner_token">
+          <Input.Password placeholder="留空自动生成" />
+        </Form.Item>
+      )}
       <Form.Item label="Metadata JSON" name="metadata">
         <Input.TextArea rows={4} placeholder='{"codex_path":"/Applications/Codex.app/Contents/Resources/codex"}' />
       </Form.Item>

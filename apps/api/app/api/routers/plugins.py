@@ -25,10 +25,12 @@ from app.services.ai_executor_runners import (
     create_ai_executor_runner_install_package_response,
     create_ai_executor_runner_response,
     delete_ai_executor_runner_response,
+    execute_ai_assessment_task_gateway_response,
     list_ai_executor_runners_response,
     list_ai_executor_task_logs_response,
     list_ai_executor_tasks_response,
     patch_ai_executor_runner_response,
+    register_ai_executor_runner_attestation_key_response,
     retry_ai_executor_task_response,
     rotate_ai_executor_runner_token_response,
     runner_heartbeat_response,
@@ -219,6 +221,10 @@ class AiExecutorRunnerHeartbeatRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class AiExecutorRunnerAttestationKeyRequest(BaseModel):
+    attestation_public_key: str
+
+
 class AiExecutorRunnerTokenRotateRequest(BaseModel):
     runner_token: str | None = None
 
@@ -249,6 +255,10 @@ class AiExecutorTaskCompleteRequest(BaseModel):
     result_json: dict[str, Any] = Field(default_factory=dict)
     runner_id: str
     status: str
+
+
+class AiExecutorAssessmentGatewayRequest(BaseModel):
+    runner_id: str
 
 
 class AiExecutorTaskWorkspaceDecisionRequest(BaseModel):
@@ -418,6 +428,23 @@ def ai_executor_runner_heartbeat(
     )
 
 
+@router.post("/api/system/ai-executor-runners/{runner_id}/attestation-key")
+def register_ai_executor_runner_attestation_key(
+    payload: AiExecutorRunnerAttestationKeyRequest,
+    request: Request,
+    runner_id: str,
+) -> dict[str, Any]:
+    return envelope(
+        register_ai_executor_runner_attestation_key_response(
+            attestation_public_key=payload.attestation_public_key,
+            current_store=store(request),
+            request=request,
+            runner_id=runner_id,
+        ),
+        get_trace_id(request),
+    )
+
+
 @router.get("/api/system/ai-executor-tasks")
 def list_ai_executor_tasks(
     request: Request,
@@ -578,6 +605,23 @@ def complete_ai_executor_task(
             current_store=store(request),
             payload=payload,
             request=request,
+            task_id=task_id,
+        ),
+        get_trace_id(request),
+    )
+
+
+@router.post("/api/system/ai-executor-tasks/{task_id}/execute-assessment-gateway")
+def execute_ai_assessment_gateway_task(
+    payload: AiExecutorAssessmentGatewayRequest,
+    request: Request,
+    task_id: str,
+) -> dict[str, Any]:
+    return envelope(
+        execute_ai_assessment_task_gateway_response(
+            current_store=store(request),
+            request=request,
+            runner_id=payload.runner_id,
             task_id=task_id,
         ),
         get_trace_id(request),

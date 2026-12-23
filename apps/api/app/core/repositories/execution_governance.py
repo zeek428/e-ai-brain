@@ -13,6 +13,11 @@ def _without_none(record: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in record.items() if value is not None}
 
 
+def _json_timestamp(value: Any) -> Any:
+    formatter = getattr(value, "isoformat", None)
+    return formatter() if callable(formatter) else value
+
+
 class ExecutionGovernanceReadRepository:
     def __init__(
         self,
@@ -24,6 +29,52 @@ class ExecutionGovernanceReadRepository:
         self._write_repository = ExecutionGovernanceWriteRepository(
             connect,
             upsert_audit_events=upsert_audit_events,
+        )
+
+    def save_trusted_delivery_record(
+        self,
+        *,
+        record: dict[str, Any],
+        record_type: str,
+    ) -> None:
+        """Expose the paired write adapter for worker heartbeat persistence."""
+        self._write_repository.save_trusted_delivery_record(
+            record=record,
+            record_type=record_type,
+        )
+
+    def save_rd_delivery_evidence_record(
+        self,
+        *,
+        record: dict[str, Any],
+        record_type: str,
+    ) -> dict[str, Any]:
+        """Persist P0 Git/reconciliation/readiness evidence by semantic boundary."""
+        return self._write_repository.save_rd_delivery_evidence_record(
+            record=record,
+            record_type=record_type,
+        )
+
+    def save_rd_git_delivery_bundle(
+        self,
+        *,
+        delivery: dict[str, Any],
+        outbox_event: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._write_repository.save_rd_git_delivery_bundle(
+            delivery=delivery,
+            outbox_event=outbox_event,
+        )
+
+    def save_rd_git_reconciliation_bundle(
+        self,
+        *,
+        reconciliation: dict[str, Any],
+        outbox_event: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        return self._write_repository.save_rd_git_reconciliation_bundle(
+            reconciliation=reconciliation,
+            outbox_event=outbox_event,
         )
 
     def list_quality_gate_policies(
@@ -48,9 +99,7 @@ class ExecutionGovernanceReadRepository:
                 params.append(value)
         if product_scope_ids is not None:
             normalized_scope = [
-                str(scope_id)
-                for scope_id in product_scope_ids
-                if str(scope_id).strip()
+                str(scope_id) for scope_id in product_scope_ids if str(scope_id).strip()
             ]
             if normalized_scope:
                 clauses.append("(product_id IS NULL OR product_id = ANY(%s))")
@@ -247,7 +296,7 @@ class ExecutionGovernanceReadRepository:
                     f"""
                     SELECT id, product_id, payload_json, created_at, updated_at
                     FROM trusted_delivery_records
-                    WHERE {' AND '.join(clauses)}
+                    WHERE {" AND ".join(clauses)}
                     ORDER BY updated_at DESC, id DESC
                     """,
                     tuple(params),
@@ -257,8 +306,51 @@ class ExecutionGovernanceReadRepository:
                         **(row[2] or {}),
                         "id": row[0],
                         "product_id": row[1],
+                        "created_at": _json_timestamp(row[3]),
+                        "updated_at": _json_timestamp(row[4]),
+                    }
+                    for row in cursor.fetchall()
+                ]
+
+    def list_rd_delivery_evidence_records(
+        self,
+        *,
+        record_type: str,
+        product_scope_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        evidence_type = {
+            "rd_git_delivery": "delivery",
+            "rd_git_delivery_reconciliation": "reconciliation",
+            "rd_ready_for_release_evidence": "readiness",
+        }.get(record_type)
+        if evidence_type is None:
+            return []
+        clauses = ["evidence_type = %s"]
+        params: list[Any] = [evidence_type]
+        if product_scope_ids is not None:
+            scope = [str(item) for item in product_scope_ids if str(item).strip()]
+            if scope:
+                clauses.append("product_id = ANY(%s)")
+                params.append(scope)
+            else:
+                clauses.append("FALSE")
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT id, payload_json, evidence_hash, created_at
+                    FROM rd_delivery_evidence_records
+                    WHERE {" AND ".join(clauses)}
+                    ORDER BY created_at DESC, id DESC
+                    """,
+                    tuple(params),
+                )
+                return [
+                    {
+                        **(row[1] or {}),
+                        "id": row[0],
+                        "evidence_hash": row[2],
                         "created_at": row[3],
-                        "updated_at": row[4],
                     }
                     for row in cursor.fetchall()
                 ]
@@ -532,6 +624,24 @@ class ExecutionGovernanceReadRepository:
                 )
                 return [self._external_event_from_row(row) for row in cursor.fetchall()]
 
+    def get_external_event_inbox(self, event_id: str) -> dict[str, Any] | None:
+        """Load a durable Inbox fact by its immutable id for trust-boundary checks."""
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, provider, event_type, delivery_id,
+                           signature_status, payload_hash, payload_json, status,
+                           attempt_count, lease_owner, lease_until, error_message,
+                           received_at, processed_at, updated_at
+                    FROM external_event_inbox
+                    WHERE id = %s
+                    """,
+                    (event_id,),
+                )
+                row = cursor.fetchone()
+                return self._external_event_from_row(row) if row is not None else None
+
     def save_quality_gate_policy_record(self, *args: Any, **kwargs: Any) -> None:
         self._write_repository.save_quality_gate_policy_record(*args, **kwargs)
 
@@ -553,6 +663,9 @@ class ExecutionGovernanceReadRepository:
 
     def save_quality_gate_bundle_record(self, *args: Any, **kwargs: Any) -> None:
         self._write_repository.save_quality_gate_bundle_record(*args, **kwargs)
+
+    def save_quality_gate_completion_bundle_record(self, *args: Any, **kwargs: Any) -> None:
+        self._write_repository.save_quality_gate_completion_bundle_record(*args, **kwargs)
 
     def save_agent_loop_bundle_record(self, *args: Any, **kwargs: Any) -> None:
         self._write_repository.save_agent_loop_bundle_record(*args, **kwargs)

@@ -1,11 +1,16 @@
+import base64
+import hashlib
 import json
+import subprocess
 import sys
 import zipfile
+from copy import deepcopy
 from datetime import UTC, datetime
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from fastapi.testclient import TestClient
 
 import app.services.plugin_dingtalk_operations as plugin_dingtalk_operations
@@ -515,8 +520,7 @@ def test_dingtalk_connection_tool_discovery_detects_tool_drift_and_redacts_url_k
                 "query_key": "key",
             },
             "endpoint_url": (
-                "https://mcp-gw.dingtalk.com/server/"
-                "doc-instance-123?key=dingtalk-url-key-secret"
+                "https://mcp-gw.dingtalk.com/server/doc-instance-123?key=dingtalk-url-key-secret"
             ),
             "name": "钉钉文档个人授权",
             "plugin_id": dingtalk_doc["plugin_id"],
@@ -967,9 +971,7 @@ def test_dingtalk_aitable_create_records_trial_uses_configured_target(monkeypatc
     captured_requests: list[dict[str, object]] = []
 
     marketplace = client.get("/api/system/plugin-marketplace", headers=headers).json()["data"]
-    dingtalk_aitable = {item["code"]: item for item in marketplace["items"]}[
-        "dingtalk_aitable"
-    ]
+    dingtalk_aitable = {item["code"]: item for item in marketplace["items"]}["dingtalk_aitable"]
     connection = client.post(
         "/api/system/plugin-connections",
         json={
@@ -1286,7 +1288,9 @@ def test_plugin_marketplace_lists_official_catalog_with_runtime_status():
     assert "AI 执行器下达指令" in by_code["ai_executor"]["action_templates"]
     assert "执行完成后同步回写" in by_code["ai_executor"]["recommended_scenarios"]
     assert by_code["ai_executor"]["connection_defaults"]["protocol"] == "runner_polling"
-    assert by_code["ai_executor"]["connection_defaults"]["endpoint_url"] == "model-gateway://default"
+    assert (
+        by_code["ai_executor"]["connection_defaults"]["endpoint_url"] == "model-gateway://default"
+    )
     assert by_code["ai_executor"]["connection_defaults"]["auth_type"] == "none"
     assert by_code["ai_executor"]["connection_defaults"]["auth_config"] == {}
     ai_executor_query = by_code["ai_executor"]["connection_defaults"]["request_config"]["query"]
@@ -1450,10 +1454,7 @@ def test_plugin_marketplace_lists_official_catalog_with_runtime_status():
         field["key"]: field for field in internal_item["connection_schema"]["sections"][1]["fields"]
     }
     assert internal_filter_fields["product_id"]["label"] == "产品"
-    assert (
-        internal_filter_fields["product_id"]["path"]
-        == "request_config.query.product_id"
-    )
+    assert internal_filter_fields["product_id"]["path"] == "request_config.query.product_id"
     assert internal_item["connection_schema"]["sections"][2]["title"] == "按源过滤"
     internal_source_filter_fields = {
         field["key"]: field for field in internal_item["connection_schema"]["sections"][2]["fields"]
@@ -1647,9 +1648,7 @@ def test_standard_internal_data_source_resources_are_available_for_scheduled_job
     assert actions_response.status_code == 200, actions_response.text
     actions = actions_response.json()["data"]["items"]
     action = next(
-        item
-        for item in actions
-        if item["id"] == "plugin_action_system_internal_data_source_query"
+        item for item in actions if item["id"] == "plugin_action_system_internal_data_source_query"
     )
     assert action["connection_id"] == connection["id"]
     assert action["code"] == "query_internal_business_data"
@@ -2288,6 +2287,59 @@ def test_ai_executor_runner_test_endpoint_reports_managed_and_runner_health():
     )
 
 
+def test_ai_executor_runner_registers_an_immutable_attestation_key_before_activation():
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    runner = client.post(
+        "/api/system/ai-executor-runners",
+        json={
+            "executor_types": ["codex"],
+            "name": "可信编码 Runner",
+            "protocol": "runner_polling",
+            "runner_token": "runner-secret",
+            "trust_boundary_id": "coding-boundary-a",
+            "trust_domain": "coding",
+            "workspace_roots": ["/Users/zeek/source/e-ai-brain"],
+        },
+        headers=admin_headers,
+    ).json()["data"]
+    public_key = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    encoded_public_key = base64.b64encode(public_key).decode("ascii")
+
+    registration = client.post(
+        f"/api/system/ai-executor-runners/{runner['id']}/attestation-key",
+        json={"attestation_public_key": encoded_public_key},
+        headers={"X-Runner-Token": "runner-secret"},
+    )
+
+    assert registration.status_code == 200
+    registered = registration.json()["data"]
+    assert registered["attestation_public_key"] == encoded_public_key
+    assert registered["attestation_status"] == "pending"
+    assert registered["attestation_key_fingerprint"]
+
+    activated = client.patch(
+        f"/api/system/ai-executor-runners/{runner['id']}",
+        json={"attestation_status": "active"},
+        headers=admin_headers,
+    )
+
+    assert activated.status_code == 200
+    assert activated.json()["data"]["attestation_status"] == "active"
+
+    replacement_key = base64.b64encode(
+        Ed25519PrivateKey.generate().public_key().public_bytes_raw(),
+    ).decode("ascii")
+    replacement = client.post(
+        f"/api/system/ai-executor-runners/{runner['id']}/attestation-key",
+        json={"attestation_public_key": replacement_key},
+        headers={"X-Runner-Token": "runner-secret"},
+    )
+
+    assert replacement.status_code == 409
+    assert replacement.json()["detail"]["code"] == "AI_EXECUTOR_ATTESTATION_KEY_IMMUTABLE"
+
+
 def test_ai_executor_action_invokes_system_default_model_gateway_executor(monkeypatch):
     app.state.store.reset()
     admin_headers = auth_headers()
@@ -2531,9 +2583,7 @@ def test_ai_executor_runner_polling_lifecycle_supports_openclaw_tasks():
         headers=admin_headers,
     )
     assert failed_invocation.status_code == 200
-    failed_task_id = failed_invocation.json()["data"]["response_summary"]["json"][
-        "runner_task_id"
-    ]
+    failed_task_id = failed_invocation.json()["data"]["response_summary"]["json"]["runner_task_id"]
     failed_claim = client.post(
         "/api/system/ai-executor-tasks/claim",
         json={"executor_type": "openclaw", "runner_id": runner["id"]},
@@ -2832,8 +2882,9 @@ def test_ai_executor_runner_blocks_high_risk_instruction_before_queue():
         headers=admin_headers,
     ).json()["data"]["items"]
     assert len(audit_events) == 1
-    assert audit_events[0]["payload"]["approval_request"]["approval_request_id"] == (
-        detail["approval_request"]["approval_request_id"]
+    assert (
+        audit_events[0]["payload"]["approval_request"]["approval_request_id"]
+        == (detail["approval_request"]["approval_request_id"])
     )
     assert audit_events[0]["payload"]["blocked_operations"] == ["git_push_or_merge"]
     assert audit_events[0]["payload"]["action_id"] == action["id"]
@@ -2890,6 +2941,187 @@ def test_ai_executor_runner_blocks_high_risk_instruction_before_queue():
     assert approval_audit_events[0]["payload"]["approved_operations"] == [
         "git_push_or_merge",
     ]
+
+
+def test_generic_ai_executor_approval_rejects_rd_collaboration_gate() -> None:
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    approval_request_id = "rd-runner-safety:work-sensitive:attempt:1"
+    approval_request = {
+        "approval_request_id": approval_request_id,
+        "attempt_no": 1,
+        "blocked_operations": ["git_push_or_merge"],
+        "policy_version": "runner_safety_v1",
+        "source": "rd_collaboration_work_item",
+        "work_item_id": "work-sensitive",
+    }
+    record = {
+        "id": approval_request_id,
+        "approval": {},
+        "approval_request": approval_request,
+        "blocked_operations": ["git_push_or_merge"],
+        "executor_type": "codex",
+        "requested_by": "user_owner",
+        "runner_id": "runner-sensitive",
+        "status": "pending",
+        "workspace_root": "",
+    }
+    app.state.store.ai_executor_approval_requests[approval_request_id] = record
+    before = deepcopy(record)
+
+    response = client.post(
+        f"/api/system/ai-executor-approval-requests/{approval_request_id}/approve",
+        json={
+            "expires_at": "2099-01-01T00:00:00+00:00",
+            "reason": "customer-token=secret /srv/private-workspace",
+        },
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail | {"trace_id": "trace"} == {
+        "code": "RD_COLLABORATION_APPROVAL_DECISION_REQUIRED",
+        "message": "Collaboration approval must be resolved through its frozen decision",
+        "trace_id": "trace",
+    }
+    assert app.state.store.ai_executor_approval_requests[approval_request_id] == before
+    assert app.state.store.audit_events == []
+
+
+def test_plugin_action_approval_cannot_bypass_rd_collaboration_gate() -> None:
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    approval_request_id = "rd-runner-safety:work-action-bypass:attempt:1"
+    app.state.store.ai_executor_approval_requests[approval_request_id] = {
+        "id": approval_request_id,
+        "approval": {},
+        "approval_request": {
+            "approval_request_id": approval_request_id,
+            "attempt_no": 1,
+            "blocked_operations": ["git_push_or_merge"],
+            "policy_version": "runner_safety_v1",
+            "source": "rd_collaboration_work_item",
+            "work_item_id": "work-action-bypass",
+        },
+        "blocked_operations": ["git_push_or_merge"],
+        "executor_type": "codex",
+        "requested_by": "user_owner",
+        "runner_id": "runner-sensitive",
+        "status": "pending",
+        "workspace_root": "",
+    }
+    action = {
+        "id": "action-sensitive",
+        "plugin_id": "plugin_standard_ai_executor",
+        "request_config": {},
+        "status": "active",
+    }
+    app.state.store.plugin_actions[action["id"]] = action
+    before_request = deepcopy(app.state.store.ai_executor_approval_requests[approval_request_id])
+    before_action = deepcopy(action)
+
+    response = client.post(
+        f"/api/system/plugin-actions/{action['id']}/ai-executor-approval",
+        json={
+            "approval_request": {"approval_request_id": approval_request_id},
+            "approved_operations": ["git_push_or_merge"],
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        },
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail | {"trace_id": "trace"} == {
+        "code": "RD_COLLABORATION_APPROVAL_DECISION_REQUIRED",
+        "message": "Collaboration approval must be resolved through its frozen decision",
+        "trace_id": "trace",
+    }
+    assert app.state.store.ai_executor_approval_requests[approval_request_id] == before_request
+    assert app.state.store.plugin_actions[action["id"]] == before_action
+    assert app.state.store.audit_events == []
+
+
+def test_generic_approval_rejects_reserved_rd_identity_without_source() -> None:
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    approval_request_id = "rd-runner-safety:work-source-less:attempt:2:renewal:1"
+    record = {
+        "id": approval_request_id,
+        "approval": {},
+        "approval_request": {
+            "approval_request_id": approval_request_id,
+            "attempt_no": 2,
+            "blocked_operations": ["git_push_or_merge"],
+            "policy_version": "runner_safety_v1",
+            "renewal_no": 1,
+            "work_item_id": "work-source-less",
+        },
+        "blocked_operations": ["git_push_or_merge"],
+        "executor_type": "codex",
+        "requested_by": "user_owner",
+        "runner_id": "runner-sensitive",
+        "status": "pending",
+        "workspace_root": "",
+    }
+    app.state.store.ai_executor_approval_requests[approval_request_id] = record
+    before = deepcopy(record)
+
+    response = client.post(
+        f"/api/system/ai-executor-approval-requests/{approval_request_id}/approve",
+        json={"expires_at": "2099-01-01T00:00:00+00:00"},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] | {"trace_id": "trace"} == {
+        "code": "RD_COLLABORATION_APPROVAL_DECISION_REQUIRED",
+        "message": "Collaboration approval must be resolved through its frozen decision",
+        "trace_id": "trace",
+    }
+    assert app.state.store.ai_executor_approval_requests[approval_request_id] == before
+    assert app.state.store.audit_events == []
+
+
+def test_plugin_action_approval_cannot_preseed_reserved_rd_identity_without_source() -> None:
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    approval_request_id = "rd-runner-safety:work-preseed:attempt:1"
+    action = {
+        "id": "action-reserved-preseed",
+        "plugin_id": "plugin_standard_ai_executor",
+        "request_config": {},
+        "status": "active",
+    }
+    app.state.store.plugin_actions[action["id"]] = action
+    before_action = deepcopy(action)
+
+    response = client.post(
+        f"/api/system/plugin-actions/{action['id']}/ai-executor-approval",
+        json={
+            "approval_request": {
+                "approval_request_id": approval_request_id,
+                "attempt_no": 1,
+                "blocked_operations": ["git_push_or_merge"],
+                "policy_version": "runner_safety_v1",
+                "work_item_id": "work-preseed",
+            },
+            "approved_operations": ["git_push_or_merge"],
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        },
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] | {"trace_id": "trace"} == {
+        "code": "RD_COLLABORATION_APPROVAL_DECISION_REQUIRED",
+        "message": "Collaboration approval must be resolved through its frozen decision",
+        "trace_id": "trace",
+    }
+    assert app.state.store.plugin_actions[action["id"]] == before_action
+    assert approval_request_id not in app.state.store.ai_executor_approval_requests
+    assert app.state.store.audit_events == []
 
 
 def test_ai_executor_runner_allows_high_risk_instruction_with_approval_snapshot():
@@ -3130,6 +3362,7 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
             "manifest.json",
             "runner_agent.py",
             "runner_config.json",
+            "runner_requirements.txt",
             "skills/ai-brain-runner/SKILL.md",
             "systemd/ai-brain-runner.service",
         }.issubset(names)
@@ -3139,11 +3372,14 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
         manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
         readme_text = archive.read("README.md").decode("utf-8")
         runner_agent_text = archive.read("runner_agent.py").decode("utf-8")
+        runner_requirements_text = archive.read("runner_requirements.txt").decode("utf-8")
         start_stop_text = archive.read("START_STOP.md").decode("utf-8")
         skill_text = archive.read("skills/ai-brain-runner/SKILL.md").decode("utf-8")
 
     assert "START_STOP.md" in readme_text
     assert "runner_agent.py" in readme_text
+    assert "`.venv` 并自动安装" in readme_text
+    assert "cryptography>=49.0.0" in runner_requirements_text
     assert "AI_BRAIN_RUNNER_PRINT_BACKGROUND_LOGS=true" in readme_text
     compile(runner_agent_text, "runner_agent.py", "exec")
     assert 'f"{API_ROOT}/ai-executor-tasks/claim"' in runner_agent_text
@@ -3166,6 +3402,8 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
     assert "_finalize_workspace_decisions" in runner_agent_text
     assert "_merge_isolated_workspace" in runner_agent_text
     assert "_discard_isolated_workspace" in runner_agent_text
+    assert "retained_after_cancel" in runner_agent_text
+    assert "retained_after_timeout" in runner_agent_text
     assert "git worktree add" in runner_agent_text
     assert "workspace_isolation" in runner_agent_text
     assert "start_new_session" in runner_agent_text
@@ -3185,6 +3423,11 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
     assert "AI_BRAIN_BYPASS_PROXY" in runner_agent_text
     assert "subprocess.run(command_args" not in runner_agent_text
     assert "def _git_capture" in runner_agent_text
+    assert "EXPECTED_HOST_OS=Linux" in install_text
+    assert "This Runner package targets Linux/amd64" in install_text
+    assert "VENV_DIR=\"${AI_BRAIN_RUNNER_VENV:-$SCRIPT_DIR/.venv}\"" in install_text
+    assert "import cryptography" in install_text
+    assert "pip install --disable-pip-version-check -r runner_requirements.txt" in install_text
     assert 'exec "${PYTHON:-python3}" runner_agent.py' in install_text
     assert "启动 Runner" in start_stop_text
     assert "停止 Runner" in start_stop_text
@@ -3193,18 +3436,20 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
     assert "sudo systemctl status ai-brain-runner" in start_stop_text
     assert f"AI_BRAIN_RUNNER_ID={runner_id}" in env_text
     assert (
-        "AI_BRAIN_ENDPOINT=https://aibrain.example.com/api/system/ai-executor-runners"
-        in env_text
+        "AI_BRAIN_ENDPOINT=https://aibrain.example.com/api/system/ai-executor-runners" in env_text
     )
     assert "AI_BRAIN_RUNNER_TOKEN=<runner_token>" in env_text
     assert "AI_BRAIN_RUNNER_PACKAGE_VERSION=v1" in env_text
     assert "AI_BRAIN_POLL_INTERVAL_SECONDS=5" in env_text
+    assert "AI_BRAIN_ASSESSMENT_GATEWAY_TIMEOUT_SECONDS=210" in env_text
     assert "AI_BRAIN_RUNNER_PRINT_BACKGROUND_LOGS=false" in env_text
     assert "AI_BRAIN_BYPASS_PROXY=auto" in env_text
     assert "NO_PROXY=127.0.0.1,localhost,::1" in env_text
     assert "AI_BRAIN_EXECUTORS=codex,claude,hermes,openclaw" in env_text
     assert "AI_BRAIN_WORKSPACE_ROOTS=/data/repos/e-ai-brain,/data/repos/service-a" in env_text
-    assert config["executor_commands"]["codex"] == "codex exec"
+    assert config["executor_commands"]["codex"] == (
+        "codex exec --disable code_mode_host --ephemeral"
+    )
     assert config["package"] == {
         "arch": "amd64",
         "install_mode": "systemd",
@@ -3253,10 +3498,13 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
         assert "launchd/com.ai-brain.runner.plist" in names
         assert "systemd/ai-brain-runner.service" not in names
         manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        install_text = archive.read("install.sh").decode("utf-8")
         start_stop_text = archive.read("START_STOP.md").decode("utf-8")
     assert manifest["package"]["target_os"] == "macos"
     assert manifest["package"]["arch"] == "arm64"
     assert manifest["package"]["install_mode"] == "launchd"
+    assert "EXPECTED_HOST_OS=Darwin" in install_text
+    assert "This Runner package targets macOS/arm64" in install_text
     assert "launchctl load" in start_stop_text
     assert "launchctl unload" in start_stop_text
     assert "launchctl list | grep ai-brain" in start_stop_text
@@ -3334,8 +3582,7 @@ def test_ai_executor_runner_install_package_contains_remote_config_skill_and_os_
     assert "./scripts/start-runner.ps1" in start_stop_text
 
     invalid_response = client.get(
-        f"/api/system/ai-executor-runners/{runner_id}/install-package"
-        "?target_os=solaris",
+        f"/api/system/ai-executor-runners/{runner_id}/install-package?target_os=solaris",
         headers=admin_headers,
     )
     assert invalid_response.status_code == 400
@@ -3424,8 +3671,21 @@ def test_ai_executor_runner_agent_executes_configured_command_with_stdin(
 
     requests: list[dict[str, object]] = []
 
-    def fake_request_json(method: str, url: str, payload: dict | None = None) -> dict:
-        requests.append({"method": method, "payload": payload or {}, "url": url})
+    def fake_request_json(
+        method: str,
+        url: str,
+        payload: dict | None = None,
+        *,
+        timeout_seconds: int | None = None,
+    ) -> dict:
+        requests.append(
+            {
+                "method": method,
+                "payload": payload or {},
+                "timeout_seconds": timeout_seconds,
+                "url": url,
+            }
+        )
         if url.endswith("/logs"):
             return {"data": {"task": {"status": payload.get("status") if payload else None}}}
         if url.endswith("/complete"):
@@ -3435,6 +3695,38 @@ def test_ai_executor_runner_agent_executes_configured_command_with_stdin(
         return {}
 
     namespace["_request_json"] = fake_request_json
+
+    requests.clear()
+    namespace["_run_task"](
+        {
+            "executor_type": "openclaw",
+            "id": "runner_task_assessment_gateway",
+            "instruction": "这个指令不应由本地执行器执行",
+            "request_config": {"assessment_only": True},
+            "task_kind": "assessment",
+            "timeout_seconds": 5,
+            "workspace_root": str(tmp_path),
+        },
+    )
+    assessment_gateway_requests = [
+        item
+        for item in requests
+        if str(item["url"]).endswith(
+            "/ai-executor-tasks/runner_task_assessment_gateway/execute-assessment-gateway"
+        )
+    ]
+    assert assessment_gateway_requests == [
+        {
+            "method": "POST",
+            "payload": {"runner_id": runner["id"]},
+            "timeout_seconds": 210,
+            "url": (
+                f"{namespace['API_ROOT']}/ai-executor-tasks/"
+                "runner_task_assessment_gateway/execute-assessment-gateway"
+            ),
+        }
+    ]
+    assert not [item for item in requests if str(item["url"]).endswith("/complete")]
 
     instruction = "请扫描仓库质量并输出摘要"
     namespace["_run_task"](
@@ -3459,9 +3751,7 @@ def test_ai_executor_runner_agent_executes_configured_command_with_stdin(
         for request in log_requests
         for log in request["payload"]["logs"]
     )
-    complete_requests = [
-        item for item in requests if str(item["url"]).endswith("/complete")
-    ]
+    complete_requests = [item for item in requests if str(item["url"]).endswith("/complete")]
     assert len(complete_requests) == 1
     complete_payload = complete_requests[0]["payload"]
     assert complete_payload["runner_id"] == runner["id"]
@@ -3471,6 +3761,25 @@ def test_ai_executor_runner_agent_executes_configured_command_with_stdin(
     assert complete_payload["result_json"]["exit_code"] == 0
     assert "runner-probe-started" in complete_payload["result_json"]["output_preview"]
     assert complete_payload["result_json"]["workspace_root"] == str(tmp_path)
+    proof = complete_payload["result_json"]["execution_attestation"]
+    unsigned_result = {
+        key: value
+        for key, value in complete_payload["result_json"].items()
+        if key != "execution_attestation"
+    }
+    assert proof["payload"] == {
+        "result_sha256": hashlib.sha256(
+            namespace["_canonical_attestation_payload"](unsigned_result)
+        ).hexdigest(),
+        "runner_task_id": "runner_task_probe",
+        "status": "succeeded",
+    }
+    Ed25519PublicKey.from_public_bytes(
+        base64.b64decode(namespace["_attestation_public_key"]()),
+    ).verify(
+        base64.b64decode(proof["signature"]),
+        namespace["_canonical_attestation_payload"](proof["payload"]),
+    )
     namespace["LOCAL_CONSOLE_LOGS"] = True
     namespace["_print_local_log"]("runner_task_probe", {"level": "info", "message": "visible"})
     captured = capsys.readouterr()
@@ -3490,7 +3799,27 @@ def test_ai_executor_runner_agent_executes_configured_command_with_stdin(
 
     assert command_error is None
     assert command_args[0] == str(fake_codex)
-    assert command_args[1] == "exec"
+    assert command_args[1:] == ["exec", "--disable", "code_mode_host", "--ephemeral"]
+
+    namespace["EXECUTOR_COMMANDS"] = {
+        "codex": f'"{fake_codex}" exec',
+        "openclaw": command,
+    }
+    _command, command_args, command_error = namespace["_resolve_executor_command"]("codex")
+
+    assert command_error is None
+    assert command_args == [
+        str(fake_codex),
+        "exec",
+        "--disable",
+        "code_mode_host",
+        "--ephemeral",
+    ]
+
+    namespace["WORKSPACE_ROOTS"] = [str(tmp_path)]
+    worktree_path = tmp_path.parent / ".ai-brain-worktrees" / tmp_path.name / "runner-task"
+    assert namespace["_workspace_allowed"](str(worktree_path)) is True
+    assert namespace["_workspace_allowed"](str(tmp_path.parent / "unrelated-repository")) is False
 
     stdin_capture.write_text("previous instruction", encoding="utf-8")
     requests.clear()
@@ -3538,6 +3867,342 @@ def test_ai_executor_runner_agent_executes_configured_command_with_stdin(
     approved_payload = approved_complete_requests[0]["payload"]
     assert approved_payload["status"] == "succeeded"
     assert approved_payload["error_code"] is None
+
+
+def test_ai_executor_runner_grants_codex_linked_worktree_git_metadata_access(
+    tmp_path,
+    monkeypatch,
+):
+    """A Codex task in a linked worktree must be able to create Git metadata locks."""
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    primary_repository = tmp_path / "primary-repository"
+    primary_repository.mkdir()
+    subprocess.run(
+        ["git", "init", str(primary_repository)], check=True, capture_output=True, text=True
+    )
+    subprocess.run(
+        ["git", "-C", str(primary_repository), "config", "user.email", "runner@example.com"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(primary_repository), "config", "user.name", "Runner Test"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    (primary_repository / "README.md").write_text("runner fixture\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(primary_repository), "add", "README.md"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(primary_repository), "commit", "-m", "runner fixture"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    repository = tmp_path / "repository"
+    subprocess.run(
+        ["git", "-C", str(primary_repository), "worktree", "add", str(repository)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    captured_args = tmp_path / "codex-args.json"
+    fake_codex = tmp_path / "codex"
+    fake_codex.write_text(
+        "\n".join(
+            [
+                "#!/usr/bin/env python3",
+                "import json",
+                "import os",
+                "import sys",
+                "from pathlib import Path",
+                "Path(os.environ['AI_BRAIN_TEST_CODEX_ARGS']).write_text(",
+                "    json.dumps(sys.argv[1:]), encoding='utf-8'",
+                ")",
+                "print('codex-args-captured')",
+            ],
+        ),
+        encoding="utf-8",
+    )
+    fake_codex.chmod(0o755)
+    created_runner = client.post(
+        "/api/system/ai-executor-runners",
+        json={
+            "endpoint_url": "http://127.0.0.1:8000/api/system/ai-executor-runners",
+            "executor_types": ["codex"],
+            "metadata": {"executor_commands": {"codex": f'"{fake_codex}" exec'}},
+            "name": "Codex worktree metadata runner",
+            "protocol": "runner_polling",
+            "runner_token": "runner-secret",
+            "workspace_roots": [str(repository)],
+        },
+        headers=admin_headers,
+    )
+    assert created_runner.status_code == 200
+    runner = created_runner.json()["data"]
+    package_response = client.get(
+        f"/api/system/ai-executor-runners/{runner['id']}/install-package"
+        "?target_os=manual&arch=universal&install_mode=manual",
+        headers=admin_headers,
+    )
+    assert package_response.status_code == 200
+    with zipfile.ZipFile(BytesIO(package_response.content)) as archive:
+        runner_agent_text = archive.read("runner_agent.py").decode("utf-8")
+        runner_config_text = archive.read("runner_config.json").decode("utf-8")
+
+    config_path = tmp_path / "runner_config.json"
+    config_path.write_text(runner_config_text, encoding="utf-8")
+    monkeypatch.setenv("AI_BRAIN_RUNNER_ID", runner["id"])
+    monkeypatch.setenv("AI_BRAIN_RUNNER_TOKEN", "runner-secret")
+    monkeypatch.setenv(
+        "AI_BRAIN_ENDPOINT",
+        "http://127.0.0.1:8000/api/system/ai-executor-runners",
+    )
+    monkeypatch.setenv("AI_BRAIN_RUNNER_CONFIG", str(config_path))
+    monkeypatch.setenv("AI_BRAIN_BYPASS_PROXY", "1")
+    monkeypatch.setenv("AI_BRAIN_TEST_CODEX_ARGS", str(captured_args))
+    namespace: dict[str, object] = {"__name__": "ai_brain_codex_worktree_runner"}
+    exec(compile(runner_agent_text, "runner_agent.py", "exec"), namespace)
+
+    complete_payloads: list[dict] = []
+
+    def fake_request_json(
+        method: str,
+        url: str,
+        payload: dict | None = None,
+        *,
+        timeout_seconds: int | None = None,
+    ) -> dict:
+        if url.endswith("/complete"):
+            complete_payloads.append(payload or {})
+        return {"data": {"task": {"status": "running"}}}
+
+    namespace["_request_json"] = fake_request_json
+    namespace["_run_task"](
+        {
+            "executor_type": "codex",
+            "id": "runner_task_codex_git_metadata",
+            "instruction": "create a commit for this isolated worktree",
+            "request_config": {},
+            "timeout_seconds": 5,
+            "workspace_root": str(repository),
+        },
+    )
+
+    assert len(complete_payloads) == 1
+    result_json = complete_payloads[0]["result_json"]
+    isolation = result_json["workspace_isolation"]
+    worktree_path = isolation["worktree_path"]
+    worktree_git_file = (
+        tmp_path
+        / ".ai-brain-worktrees"
+        / repository.name
+        / "runner_task_codex_git_metadata"
+        / ".git"
+    )
+    gitdir_line = worktree_git_file.read_text(encoding="utf-8")
+    worktree_git_dir = gitdir_line.removeprefix("gitdir: ").strip()
+    common_git_dir = str(primary_repository / ".git")
+    try:
+        args = json.loads(captured_args.read_text(encoding="utf-8"))
+        add_dirs = [
+            args[index + 1]
+            for index, value in enumerate(args[:-1])
+            if value == "--add-dir"
+        ]
+
+        assert result_json["execution_workspace_root"] == worktree_path
+        assert add_dirs == [worktree_git_dir, common_git_dir]
+    finally:
+        namespace["_discard_isolated_workspace"](isolation)
+
+
+def test_ai_executor_runner_verifies_frozen_file_contains_acceptance_case(
+    tmp_path,
+    monkeypatch,
+):
+    """The independent Runner must emit evidence for frozen acceptance checks."""
+    app.state.store.reset()
+    admin_headers = auth_headers()
+    repository = tmp_path / "repository"
+    artifact = repository / "docs" / "e2e" / "delivery.md"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("delivery\nACCEPTANCE-MARKER\n", encoding="utf-8")
+    subprocess.run(["git", "init", str(repository)], check=True, capture_output=True, text=True)
+    subprocess.run(
+        ["git", "-C", str(repository), "config", "user.email", "runner@example.com"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repository), "config", "user.name", "Runner Test"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repository), "add", "docs/e2e/delivery.md"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repository), "commit", "-m", "acceptance fixture"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    created_runner = client.post(
+        "/api/system/ai-executor-runners",
+        json={
+            "endpoint_url": "http://127.0.0.1:8000/api/system/ai-executor-runners",
+            "executor_types": ["codex"],
+            "name": "Acceptance verification runner",
+            "protocol": "runner_polling",
+            "runner_token": "runner-secret",
+            "workspace_roots": [str(repository)],
+        },
+        headers=admin_headers,
+    )
+    assert created_runner.status_code == 200
+    runner = created_runner.json()["data"]
+    package_response = client.get(
+        f"/api/system/ai-executor-runners/{runner['id']}/install-package"
+        "?target_os=manual&arch=universal&install_mode=manual",
+        headers=admin_headers,
+    )
+    assert package_response.status_code == 200
+    with zipfile.ZipFile(BytesIO(package_response.content)) as archive:
+        runner_agent_text = archive.read("runner_agent.py").decode("utf-8")
+        runner_config_text = archive.read("runner_config.json").decode("utf-8")
+
+    config_path = tmp_path / "runner_config.json"
+    config_path.write_text(runner_config_text, encoding="utf-8")
+    monkeypatch.setenv("AI_BRAIN_RUNNER_ID", runner["id"])
+    monkeypatch.setenv("AI_BRAIN_RUNNER_TOKEN", "runner-secret")
+    monkeypatch.setenv(
+        "AI_BRAIN_ENDPOINT",
+        "http://127.0.0.1:8000/api/system/ai-executor-runners",
+    )
+    monkeypatch.setenv("AI_BRAIN_RUNNER_CONFIG", str(config_path))
+    monkeypatch.setenv("AI_BRAIN_BYPASS_PROXY", "1")
+    namespace: dict[str, object] = {"__name__": "ai_brain_acceptance_quality_runner"}
+    exec(compile(runner_agent_text, "runner_agent.py", "exec"), namespace)
+
+    completed: list[dict] = []
+
+    def fake_request_json(
+        method: str,
+        url: str,
+        payload: dict | None = None,
+        *,
+        timeout_seconds: int | None = None,
+    ) -> dict:
+        if url.endswith("/complete"):
+            completed.append(payload or {})
+        return {"data": {"task": {"status": "running"}}}
+
+    namespace["_request_json"] = fake_request_json
+    namespace["_run_quality_gate_task"](
+        {
+            "id": "runner_task_quality_acceptance",
+            "input_payload": {
+                "acceptance_cases": [
+                    {
+                        "case_id": "acceptance_case_001",
+                        "verification": {
+                            "path": "docs/e2e/delivery.md",
+                            "required_text": ["ACCEPTANCE-MARKER"],
+                            "type": "file_contains",
+                        },
+                    }
+                ],
+                "checks": [{"catalog_code": "", "required": True, "type": "secret_scan"}],
+            },
+            "timeout_seconds": 5,
+            "workspace_root": str(repository),
+        }
+    )
+
+    assert len(completed) == 1
+    assert completed[0]["status"] == "succeeded"
+    acceptance_results = completed[0]["result_json"]["acceptance_results"]
+    assert acceptance_results[0]["case_id"] == "acceptance_case_001"
+    assert acceptance_results[0]["status"] == "passed"
+    assert acceptance_results[0]["artifact_ref"].startswith(
+        f"runner://{runner['id']}/runner_task_quality_acceptance/acceptance:"
+    )
+    assert acceptance_results[0]["commit_sha"]
+
+    artifact.write_text("delivery\nUNCOMMITTED-MARKER\n", encoding="utf-8")
+    namespace["_run_quality_gate_task"](
+        {
+            "id": "runner_task_quality_uncommitted_acceptance",
+            "input_payload": {
+                "acceptance_cases": [
+                    {
+                        "case_id": "acceptance_case_002",
+                        "verification": {
+                            "path": "docs/e2e/delivery.md",
+                            "required_text": ["UNCOMMITTED-MARKER"],
+                            "type": "file_contains",
+                        },
+                    }
+                ],
+                "checks": [{"catalog_code": "", "required": True, "type": "secret_scan"}],
+            },
+            "timeout_seconds": 5,
+            "workspace_root": str(repository),
+        }
+    )
+
+    uncommitted_results = completed[1]["result_json"]["acceptance_results"]
+    assert uncommitted_results[0]["status"] == "failed"
+    assert uncommitted_results[0]["commit_sha"] == acceptance_results[0]["commit_sha"]
+
+
+def test_acceptance_case_validation_returns_a_client_error() -> None:
+    app.state.store.reset()
+    app.state.store.products["product_acceptance"] = {"id": "product_acceptance"}
+    app.state.store.requirements["requirement_acceptance"] = {
+        "id": "requirement_acceptance",
+        "product_id": "product_acceptance",
+    }
+    headers = auth_headers()
+    plan_response = client.post(
+        "/api/requirements/requirement_acceptance/acceptance-test-plans",
+        json={"product_id": "product_acceptance", "title": "验收计划"},
+        headers=headers,
+    )
+    assert plan_response.status_code == 200
+    plan_id = plan_response.json()["data"]["id"]
+
+    invalid = client.post(
+        f"/api/acceptance-test-plans/{plan_id}/cases",
+        json={
+            "case_code": "acceptance.invalid_path",
+            "criterion": "验证文件路径",
+            "title": "非法文件路径",
+            "verification": {
+                "path": "../outside.txt",
+                "required_text": ["marker"],
+                "type": "file_contains",
+            },
+        },
+        headers=headers,
+    )
+
+    assert invalid.status_code == 400
+    assert invalid.json()["detail"]["code"] == "VALIDATION_ERROR"
 
 
 def test_ai_executor_runner_token_rotation_logs_cancel_and_timeout_controls():
@@ -3664,10 +4329,7 @@ def test_ai_executor_runner_token_rotation_logs_cancel_and_timeout_controls():
     )
     assert cancelled.status_code == 200
     assert cancelled.json()["data"]["task"]["status"] == "cancel_requested"
-    assert (
-        cancelled.json()["data"]["task"]["error_code"]
-        == "AI_EXECUTOR_TASK_CANCEL_REQUESTED"
-    )
+    assert cancelled.json()["data"]["task"]["error_code"] == "AI_EXECUTOR_TASK_CANCEL_REQUESTED"
 
     runner_status = client.get(
         f"/api/system/ai-executor-tasks/{task_id}/runner-status?runner_id={runner['id']}",
@@ -3675,10 +4337,7 @@ def test_ai_executor_runner_token_rotation_logs_cancel_and_timeout_controls():
     )
     assert runner_status.status_code == 200
     assert runner_status.json()["data"]["task"]["status"] == "cancel_requested"
-    assert (
-        runner_status.json()["data"]["task"]["error_code"]
-        == "AI_EXECUTOR_TASK_CANCEL_REQUESTED"
-    )
+    assert runner_status.json()["data"]["task"]["error_code"] == "AI_EXECUTOR_TASK_CANCEL_REQUESTED"
 
     confirmed_cancel = client.post(
         f"/api/system/ai-executor-tasks/{task_id}/complete",
@@ -4537,9 +5196,7 @@ def test_standard_plugin_connections_store_platform_parameters():
         headers=admin_headers,
     )
     assert gitlab_token_only_connection.status_code == 200
-    gitlab_token_only_query = gitlab_token_only_connection.json()["data"]["request_config"][
-        "query"
-    ]
+    gitlab_token_only_query = gitlab_token_only_connection.json()["data"]["request_config"]["query"]
     assert "api_version" not in gitlab_token_only_query
     assert "group_id" not in gitlab_token_only_query
     assert "project_id" not in gitlab_token_only_query
@@ -5014,8 +5671,7 @@ def test_plugin_connection_can_be_tested_with_structured_result_and_audit():
     assert result["request_summary"]["request_config"]["query"]["appCode"] == "demo"
     assert result["request_summary"]["headers"]["X-Request-Source"] == "connection-test"
     assert (
-        result["request_summary"]["header_sources"]["X-Request-Source"]
-        == "request_config.headers"
+        result["request_summary"]["header_sources"]["X-Request-Source"] == "request_config.headers"
     )
     assert (
         result["request_summary"]["curl_command"]
@@ -5334,8 +5990,7 @@ def test_plugin_connection_test_auth_config_overrides_masked_authorization_heade
     assert result["status"] == "succeeded"
     assert result["request_summary"]["headers"]["Authorization"] == "APPCODE real-authorization"
     assert (
-        result["request_summary"]["header_sources"]["Authorization"]
-        == "auth_config.api_key_header"
+        result["request_summary"]["header_sources"]["Authorization"] == "auth_config.api_key_header"
     )
     assert result["request_summary"]["masked_placeholder_headers"] == []
     assert "{{" not in str(captured["url"])
@@ -5532,21 +6187,27 @@ def test_json_path_mapping_supports_brackets_indexes_and_wildcards():
         )
         == 3
     )
-    assert result_write_preview(
-        response_summary,
-        {
-            "recipients_path": "$.payload.deliveries[*].recipients",
-            "write_target": "email_notifications",
-        },
-    )["candidate_count"] == 3
-    assert result_write_preview(
-        {"json": {"insights": [{"id": "insight-1"}, {"id": "insight-2"}]}},
-        {
-            "insights_path": "$.insights",
-            "records_imported_path": "$.row_count",
-            "write_target": "user_feedback_insights",
-        },
-    )["records_imported"] == 2
+    assert (
+        result_write_preview(
+            response_summary,
+            {
+                "recipients_path": "$.payload.deliveries[*].recipients",
+                "write_target": "email_notifications",
+            },
+        )["candidate_count"]
+        == 3
+    )
+    assert (
+        result_write_preview(
+            {"json": {"insights": [{"id": "insight-1"}, {"id": "insight-2"}]}},
+            {
+                "insights_path": "$.insights",
+                "records_imported_path": "$.row_count",
+                "write_target": "user_feedback_insights",
+            },
+        )["records_imported"]
+        == 2
+    )
     assert result_write_preview(
         {"json": {"bugs": [{"id": "bug-1"}, {"id": "bug-2"}]}},
         {
@@ -5594,7 +6255,7 @@ def test_json_path_mapping_supports_brackets_indexes_and_wildcards():
         {"json": {"result": {"recordIds": ["rec-1", "rec-2"]}, "success": True}},
         {
             "base_id": "base-001",
-            "records_template": "[{\"cells\":{\"field_title\":\"测试\"}}]",
+            "records_template": '[{"cells":{"field_title":"测试"}}]',
             "table_id": "tbl-001",
             "write_target": "dingtalk_aitable_records",
         },
@@ -5679,8 +6340,7 @@ def test_plugin_action_trial_returns_request_preview_and_mapping_hits():
     assert dry_run_seed["reuse_wizard"]["total_steps"] == 4
     assert "连接、动作、映射" in dry_run_seed["reuse_wizard"]["next_action_description"]
     assert [
-        (item["key"], item["status"])
-        for item in dry_run_seed["reuse_wizard"]["handoff_summary"]
+        (item["key"], item["status"]) for item in dry_run_seed["reuse_wizard"]["handoff_summary"]
     ] == [
         ("response_sample", "ready"),
         ("input_mapping", "ready"),
@@ -5715,9 +6375,10 @@ def test_plugin_action_trial_returns_request_preview_and_mapping_hits():
         "4/4 步已就绪"
     )
     assert sample_result["scheduled_job_dry_run_seed"]["reuse_wizard"]["progress_percent"] == 100
-    assert sample_result["scheduled_job_dry_run_seed"]["reuse_wizard"]["steps"][0][
-        "status"
-    ] == "succeeded"
+    assert (
+        sample_result["scheduled_job_dry_run_seed"]["reuse_wizard"]["steps"][0]["status"]
+        == "succeeded"
+    )
     audit_events = client.get(
         f"/api/audit/events?event_type=plugin_action.trial_succeeded&subject_id={action['id']}",
         headers=admin_headers,
@@ -6287,8 +6948,7 @@ def test_maxcompute_weekly_feedback_job_creates_user_feedback_insights(monkeypat
         "/api/knowledge/documents",
         json={
             "content": (
-                "支付页提交后无响应时，应优先排查订单幂等锁、"
-                "支付回调超时和前端按钮防重复提交状态。"
+                "支付页提交后无响应时，应优先排查订单幂等锁、支付回调超时和前端按钮防重复提交状态。"
             ),
             "doc_type": "runbook",
             "permission_roles": ["admin"],

@@ -29,6 +29,7 @@ type RemoteListResult<Row> = {
 };
 
 export type TaskCenterTaskRecord = {
+  collaborationRunId?: string;
   createdAt: string;
   createdAtValue?: string;
   currentStep?: string;
@@ -40,6 +41,7 @@ export type TaskCenterTaskRecord = {
   requirementId?: string;
   status: string;
   type: string;
+  workItemId?: string;
 };
 
 export type TaskCenterTaskQuery = {
@@ -146,6 +148,7 @@ export type TaskCenterTaskDetailRecord = TaskCenterTaskRecord & {
   productName: string;
   qualityGate?: Record<string, unknown>;
   requirementTitle: string;
+  updatedAt: string;
   versionName: string;
 };
 
@@ -180,6 +183,7 @@ export type TaskWritebackResultRecord = {
 };
 
 export type TaskListItem = {
+  collaboration_run_id?: string;
   created_at?: string;
   created_by?: string;
   current_step?: string;
@@ -191,6 +195,7 @@ export type TaskListItem = {
   task_type?: string;
   title?: string;
   updated_at?: string;
+  work_item_id?: string;
 };
 
 type TaskDetailItem = TaskListItem & {
@@ -376,6 +381,7 @@ function readableTaskOutputSummary(output: unknown) {
 
 export function mapTaskRecord(task: TaskListItem): TaskCenterTaskRecord {
   return {
+    collaborationRunId: task.collaboration_run_id ?? undefined,
     createdAt: formatListDate(task.created_at ?? task.updated_at),
     createdAtValue: task.created_at ?? task.updated_at,
     currentStep: task.current_step ?? undefined,
@@ -387,6 +393,7 @@ export function mapTaskRecord(task: TaskListItem): TaskCenterTaskRecord {
     requirementId: task.requirement_id,
     status: task.status ?? '-',
     type: task.task_type ?? '-',
+    workItemId: task.work_item_id ?? undefined,
   };
 }
 
@@ -447,8 +454,8 @@ export async function fetchTaskCenterTaskDetail(
 
   return {
     agentLoop: normalizeObjectRecord(detail.agent_loop),
-    createdAt: formatListDate(detail.created_at ?? detail.updated_at),
-    createdAtValue: detail.created_at ?? detail.updated_at,
+    createdAt: formatListDate(detail.created_at),
+    createdAtValue: detail.created_at,
     currentStep: formatUnknownValue(detail.current_step),
     executionContextManifest: normalizeObjectRecord(detail.execution_context_manifest),
     graphRunIds,
@@ -473,6 +480,7 @@ export async function fetchTaskCenterTaskDetail(
     ),
     status: detail.status ?? '-',
     type: detail.task_type ?? '-',
+    updatedAt: formatListDate(detail.updated_at),
     versionName: formatUnknownValue(version.name ?? version.code ?? detail.version_id),
   };
 }

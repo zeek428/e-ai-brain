@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ from app.services.code_inspections import (
     list_code_inspection_reports_response,
     previous_code_inspection_report,
 )
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -77,8 +79,7 @@ def create_local_git_repository(path) -> str:
     source_dir = repo_path / "src"
     source_dir.mkdir()
     (source_dir / "config.py").write_text(
-        'API_KEY = "sk-live-native-scan-secret"\n'
-        'INTERNAL_URL = "http://127.0.0.1:8080/admin"\n',
+        'API_KEY = "sk-live-native-scan-secret"\nINTERNAL_URL = "http://127.0.0.1:8080/admin"\n',
         encoding="utf-8",
     )
     subprocess.run(["git", "add", "src/config.py"], cwd=repo_path, check=True)
@@ -158,6 +159,54 @@ def test_code_inspection_report_upsert_accepts_native_scan_metadata():
             }
         },
     )
+
+
+def test_code_inspection_report_upsert_aligns_action_json_and_committer_count_types():
+    class RecordingCursor:
+        query = ""
+        params: tuple = ()
+
+        def execute(self, query: str, params: tuple | None = None) -> None:
+            if "INSERT INTO code_inspection_reports" not in query:
+                return
+            self.query = query
+            self.params = params or ()
+
+    cursor = RecordingCursor()
+    repository = CodeInspectionReadRepository(None)
+    repository.upsert_code_inspection_reports(
+        cursor,
+        {
+            "code_inspection_report_actions": {
+                "committer_count": 2,
+                "committer_summary": [{"committer": "alice"}],
+                "created_bug_ids": ["bug_1"],
+                "created_requirement_ids": ["requirement_1"],
+                "created_task_ids": ["task_1"],
+                "id": "code_inspection_report_actions",
+                "notification_ids": ["notification_1"],
+                "repository": {},
+                "result_actions": [{"action": "create_requirement"}],
+                "source_system": "native-code-scanner",
+            }
+        },
+    )
+
+    insert_sql = cursor.query.split("ON CONFLICT", 1)[0]
+    placeholders = re.findall(r"%s(?:::[a-z]+)?", insert_sql)
+    assert placeholders[42:49] == [
+        "%s::jsonb",
+        "%s::jsonb",
+        "%s::jsonb",
+        "%s::jsonb",
+        "%s::jsonb",
+        "%s",
+        "%s::jsonb",
+    ]
+    assert json.loads(cursor.params[46]) == ["requirement_1"]
+    assert cursor.params[47] == 2
+    assert isinstance(cursor.params[47], int)
+    assert json.loads(cursor.params[48]) == [{"committer": "alice"}]
 
 
 def test_code_inspection_finding_upsert_accepts_suppression_metadata():
@@ -654,7 +703,6 @@ def create_scoped_user(
         headers=headers,
         json={
             "display_name": username,
-            "password": "password123",
             "roles": ["rd_owner"],
             "status": "active",
             "username": username,
@@ -662,6 +710,7 @@ def create_scoped_user(
     )
     assert created.status_code == 200
     user = created.json()["data"]
+    complete_password_setup(client, user["id"], "Password@123")
     scope_response = client.put(
         f"/api/users/{user['id']}/scopes",
         headers=headers,
@@ -676,7 +725,7 @@ def create_scoped_user(
         },
     )
     assert scope_response.status_code == 200
-    return auth_headers(username, "password123")
+    return auth_headers(username, "Password@123")
 
 
 def test_scheduled_repository_inspection_runs_multiple_result_actions(monkeypatch):
@@ -792,8 +841,9 @@ def test_scheduled_repository_inspection_runs_multiple_result_actions(monkeypatc
         "code_inspection_report_",
     )
     assert execution_nodes["bug_creation"]["created_bug_ids"][0].startswith("bug_")
-    assert execution_nodes["task_creation"]["created_task_ids"] == []
-    assert execution_nodes["task_creation"]["status"] == "deferred_to_bug_confirmation"
+    requirement_creation = execution_nodes["requirement_creation"]
+    assert requirement_creation["created_requirement_ids"]
+    assert requirement_creation["status"] == "succeeded"
     assert execution_nodes["notifications"]["created_notification_ids"]
 
     report_id = execution_nodes["code_inspection_report"]["report_id"]
@@ -829,16 +879,19 @@ def test_scheduled_repository_inspection_runs_multiple_result_actions(monkeypatc
     assert detail_payload["report"]["plugin_invocation_log_id"].startswith(
         "plugin_invocation_log_",
     )
-    assert detail_payload["report"]["created_task_ids"] == []
+    assert (
+        detail_payload["report"]["created_requirement_ids"]
+        == requirement_creation["created_requirement_ids"]
+    )
     assert detail_payload["report"]["committer_summary"][0]["email"] == "alice@example.com"
     assert detail_payload["governance_summary"]["status"] == "healthy"
     assert detail_payload["governance_summary"]["active_severe_finding_count"] == 1
     assert detail_payload["governance_summary"]["covered_by_bug_count"] == 1
-    assert detail_payload["governance_summary"]["covered_by_task_count"] == 0
+    assert detail_payload["governance_summary"]["covered_by_requirement_count"] == 1
     assert detail_payload["governance_summary"]["bug_coverage_rate"] == 1
-    assert detail_payload["governance_summary"]["task_coverage_rate"] == 0
+    assert detail_payload["governance_summary"]["requirement_coverage_rate"] == 1
     assert detail_payload["governance_summary"]["uncovered_bug_finding_count"] == 0
-    assert detail_payload["governance_summary"]["uncovered_task_finding_count"] == 1
+    assert detail_payload["governance_summary"]["uncovered_requirement_finding_count"] == 0
     assert detail_payload["findings"][0]["severity"] == "critical"
     assert detail_payload["findings"][0]["committer_email"] == "alice@example.com"
     assert detail_payload["findings"][0]["created_task_id"] is None
@@ -875,18 +928,20 @@ def test_scheduled_repository_inspection_runs_multiple_result_actions(monkeypatc
 
     promoted = client.post(
         f"/api/bugs/{bug_items[0]['id']}/promote-ai-task",
-        json={"auto_start": False},
         headers=headers,
     )
     assert promoted.status_code == 200
-    promoted_task = promoted.json()["data"]["task"]
-    assert promoted_task["task_type"] == "bug_fix"
-    assert promoted_task["status"] == "draft"
-    task_detail = client.get(f"/api/ai-tasks/{promoted_task['id']}", headers=headers)
-    assert task_detail.status_code == 200
-    assert task_detail.json()["data"]["input"]["bug"]["evidence"][
-        "code_inspection_report_id"
-    ] == report_id
+    promoted_requirement_id = promoted.json()["data"]["requirement_id"]
+    assert promoted.json()["data"]["assessment_url"] == (
+        f"/api/requirements/{promoted_requirement_id}/assessments"
+    )
+    promoted_requirement = app.state.store.requirements[promoted_requirement_id]
+    assert promoted_requirement["source_object_type"] == "bug"
+    assert (
+        promoted_requirement["source_evidence"]["bug"]["evidence"]["code_inspection_report_id"]
+        == report_id
+    )
+    assert app.state.store.ai_tasks == {}
 
 
 def test_code_inspection_task_list_projects_historical_finding_location():
@@ -937,8 +992,7 @@ def test_code_inspection_task_list_projects_historical_finding_location():
     assert tasks.status_code == 200
     item = tasks.json()["data"]["items"][0]
     assert item["title"] == (
-        "[Code Inspection Remediation] "
-        "apps/api/app/auth.py:80 · 硬编码敏感凭据"
+        "[Code Inspection Remediation] apps/api/app/auth.py:80 · 硬编码敏感凭据"
     )
     assert "input_json" not in item
 
@@ -2563,10 +2617,10 @@ def test_code_inspection_dashboard_summarizes_reports_rules_rankings_and_sla():
     assert payload["summary"]["bug_created_count"] == 1
     assert payload["sla"]["status"] == "healthy"
     assert payload["sla"]["bug_coverage_rate"] == 1
-    assert payload["sla"]["task_coverage_rate"] == 0
-    assert payload["sla"]["covered_by_task_count"] == 0
-    assert payload["sla"]["uncovered_task_finding_count"] == 1
-    assert payload["sla"]["oldest_without_task_at"] is not None
+    assert payload["sla"]["requirement_coverage_rate"] == 1
+    assert payload["sla"]["covered_by_requirement_count"] == 1
+    assert payload["sla"]["uncovered_requirement_finding_count"] == 0
+    assert payload["sla"]["oldest_without_requirement_at"] is None
     assert payload["governance_pressure"] == {
         "accepted_risk_count": 0,
         "action_required_branch_count": 1,
@@ -2581,7 +2635,7 @@ def test_code_inspection_dashboard_summarizes_reports_rules_rankings_and_sla():
         "quality_gate_violation_count": 1,
         "status": "action_required",
         "uncovered_bug_finding_count": 0,
-        "uncovered_task_finding_count": 1,
+        "uncovered_requirement_finding_count": 0,
     }
     assert payload["rule_distribution"][0]["rule_id"] == "SEC001"
     assert payload["rule_distribution"][0]["severe_finding_count"] == 1
@@ -2593,7 +2647,7 @@ def test_code_inspection_dashboard_summarizes_reports_rules_rankings_and_sla():
     assert payload["branch_governance"][0]["status"] == "action_required"
     assert payload["branch_governance"][0]["active_severe_finding_count"] == 1
     assert payload["branch_governance"][0]["covered_by_bug_count"] == 1
-    assert payload["branch_governance"][0]["covered_by_task_count"] == 0
+    assert payload["branch_governance"][0]["covered_by_requirement_count"] == 1
     assert payload["branch_governance"][0]["quality_gate_failed_report_count"] == 1
     assert payload["branch_governance"][0]["quality_gate_violation_count"] == 1
     assert payload["committer_ranking"][0]["email"] == "alice@example.com"
@@ -2602,9 +2656,9 @@ def test_code_inspection_dashboard_summarizes_reports_rules_rankings_and_sla():
     assert payload["committer_governance"][0]["status"] == "healthy"
     assert payload["committer_governance"][0]["active_severe_finding_count"] == 1
     assert payload["committer_governance"][0]["covered_by_bug_count"] == 1
-    assert payload["committer_governance"][0]["covered_by_task_count"] == 0
+    assert payload["committer_governance"][0]["covered_by_requirement_count"] == 1
     assert payload["committer_governance"][0]["uncovered_bug_finding_count"] == 0
-    assert payload["committer_governance"][0]["uncovered_task_finding_count"] == 1
+    assert payload["committer_governance"][0]["uncovered_requirement_finding_count"] == 0
     assert payload["trend"][0]["report_count"] == 1
     assert payload["trend"][0]["quality_gate_passed_count"] == 0
     assert payload["trend"][0]["quality_gate_failed_count"] == 1
@@ -2683,23 +2737,23 @@ def test_code_inspection_dashboard_committer_governance_tracks_uncovered_actions
     assert payload["governance_pressure"]["action_required_branch_count"] == 1
     assert payload["governance_pressure"]["action_required_committer_count"] == 1
     assert payload["governance_pressure"]["uncovered_bug_finding_count"] == 1
-    assert payload["governance_pressure"]["uncovered_task_finding_count"] == 1
+    assert payload["governance_pressure"]["uncovered_requirement_finding_count"] == 1
     branch_governance = payload["branch_governance"][0]
     assert branch_governance["branch"] == "main"
     assert branch_governance["status"] == "action_required"
     assert branch_governance["active_severe_finding_count"] == 1
     assert branch_governance["uncovered_bug_finding_count"] == 1
-    assert branch_governance["uncovered_task_finding_count"] == 1
-    assert branch_governance["latest_report_id"] == run.json()["data"]["result_summary"][
-        "report_id"
-    ]
+    assert branch_governance["uncovered_requirement_finding_count"] == 1
+    assert (
+        branch_governance["latest_report_id"] == run.json()["data"]["result_summary"]["report_id"]
+    )
     governance = payload["committer_governance"][0]
     assert governance["email"] == "alice@example.com"
     assert governance["status"] == "action_required"
     assert governance["report_count"] == 1
     assert governance["active_severe_finding_count"] == 1
     assert governance["uncovered_bug_finding_count"] == 1
-    assert governance["uncovered_task_finding_count"] == 1
+    assert governance["uncovered_requirement_finding_count"] == 1
     assert governance["latest_report_id"] == run.json()["data"]["result_summary"]["report_id"]
 
 
@@ -2733,9 +2787,7 @@ def test_code_inspection_dashboard_quality_gate_latest_report_uses_report_recenc
     latest_report = app.state.store.code_inspection_reports[latest_report_id]
     latest_report["quality_gate"] = {
         "status": "failed",
-        "violations": [
-            {"actual": 1, "limit": 0, "metric": "critical", "severity": "critical"}
-        ],
+        "violations": [{"actual": 1, "limit": 0, "metric": "critical", "severity": "critical"}],
     }
     latest_report["scan_finished_at"] = "2026-06-26T10:00:00+00:00"
     latest_report["summary"] = "Latest gate failure summary"
@@ -2747,9 +2799,7 @@ def test_code_inspection_dashboard_quality_gate_latest_report_uses_report_recenc
         "id": older_report_id,
         "quality_gate": {
             "status": "failed",
-            "violations": [
-                {"actual": 3, "limit": 0, "metric": "critical", "severity": "high"}
-            ],
+            "violations": [{"actual": 3, "limit": 0, "metric": "critical", "severity": "high"}],
         },
         "scan_finished_at": "2026-06-20T10:00:00+00:00",
         "summary": "Older gate failure summary",
@@ -3237,9 +3287,7 @@ def test_code_inspection_bug_dedupe_reads_repository_when_runtime_store_is_stale
     }
     fake_store = SimpleNamespace(
         bugs={},
-        repository=SimpleNamespace(
-            list_bug_summaries=lambda **kwargs: [bug]
-        ),
+        repository=SimpleNamespace(list_bug_summaries=lambda **kwargs: [bug]),
     )
 
     assert (

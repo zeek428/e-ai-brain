@@ -122,10 +122,13 @@ def _public_branch_config(
         and branch_config.get("repository_provider")
     )
     if missing_repository_projection:
-        repository = get_product_git_repository_record(
-            current_store,
-            str(branch_config["repository_id"]),
-        ) or {}
+        repository = (
+            get_product_git_repository_record(
+                current_store,
+                str(branch_config["repository_id"]),
+            )
+            or {}
+        )
     return {
         **branch_config,
         "repository_default_branch": branch_config.get("repository_default_branch")
@@ -440,6 +443,7 @@ def create_product_version(
         "status": payload.status,
         "start_date": payload.start_date,
         "release_date": payload.release_date,
+        "scope_version": 1,
     }
     audit_event = record_audit_event(
         current_store,
@@ -473,6 +477,17 @@ def advance_product_version_status(
     from_status = version.get("status", "planning")
     target_status = payload.target_status
     validate_version_status_transition(from_status, target_status)
+    if not payload.preview_only:
+        from app.services.rd_git_delivery import (
+            require_rd_delivery_finalization_for_version_transition,
+        )
+
+        require_rd_delivery_finalization_for_version_transition(
+            current_store,
+            from_status=from_status,
+            target_status=target_status,
+            version_id=version_id,
+        )
     impact = build_version_advance_impact(
         current_store,
         target_status=target_status,

@@ -43,7 +43,7 @@
 
 - Ant Design Pro 作为工程模板和后台信息架构起点；项目应复制或初始化为本仓库自己的 `apps/web` 工程，并通过 `@umijs/max`、`@ant-design/pro-components`、`antd` 等 npm 依赖独立安装、构建和部署。
 - `apps/web` 启动和构建脚本必须使用 `max dev`、`max build`；不得用 Vite 自建根入口、自定义 sidebar 或纯 `antd` 壳子替代 Ant Design Pro。
-- 前端布局应保留顶部 Header，菜单采用左侧单栏多级模式，不把一级菜单拆到顶部导航。团队看板作为独立一级菜单；需求交付承载需求、迭代、研发任务等研发交付入口；任务中心承载 AI 能力配置、定时作业和插件管理；产品资产、运营治理按业务域组织二级菜单并全部在左侧展开/收起。
+- 前端布局应保留顶部 Header，菜单采用左侧单栏多级模式，不把一级菜单拆到顶部导航。团队看板作为独立一级菜单；需求交付承载需求、迭代、研发任务等研发交付入口；任务中心承载 AI 能力配置、定时作业和插件管理；产品资产、运维治理按业务域组织二级菜单并全部在左侧展开/收起。
 - 保留模板中有价值的 Layout、菜单、权限和请求约定，但业务模型、API 类型和页面内容以本项目 PRD/API 文档为准。
 - 前端服务层按“请求基础设施 + 认证客户端 + 领域客户端”拆分；`apps/web/src/services/apiClient.ts` 统一维护 API base URL、请求 envelope、错误解析、401 回调和远程列表参数拼装，`apps/web/src/services/authClient.ts` 统一维护访问令牌、当前用户缓存、登录/退出和 401 跳转，`apps/web/src/services/dashboardClient.ts` 维护团队看板读模型映射与查询，`apps/web/src/services/productContextClient.ts` 维护产品/迭代版本选择上下文分页拉取和页面可选版本过滤，`apps/web/src/services/productVersionDashboardClient.ts` 维护迭代版本驾驶舱响应映射与总览查询，`apps/web/src/services/lifecycleClient.ts` 维护需求 full-chain 与生命周期主体 full-chain 响应映射、查询和深链生成，`apps/web/src/services/diagnosticsClient.ts` 维护审计列表、执行诊断列表/详情和生命周期上下文查询，`apps/web/src/services/userInsightsClient.ts` 维护用户洞察、用户反馈、反馈转需求和迭代建议请求，`apps/web/src/services/codeInspectionClient.ts` 维护代码巡检列表、治理看板、详情和误报忽略审批请求，`apps/web/src/services/assistantDraftClient.ts` 维护 AI 动作草案本地状态、草案任务台查询、确认、取消、重试、查看和修改标记请求，`services/aiBrain.ts` 继续作为兼容导出入口并逐步按领域拆分业务 client，避免新增能力继续堆入单一大文件。
 - 初始化后应在本仓库锁定 package manager、依赖版本、启动脚本、构建脚本和测试脚本。
@@ -138,6 +138,8 @@ GBrain 用于提供跨任务、跨来源的长期记忆层，重点能力包括�
 ### 执行 Worker
 
 Docker Compose 中的 `execution-worker` 独立认领 PostgreSQL Outbox/Inbox，负责 Runner/Jenkins/Git Provider 派发、外部事件投影、部署健康验证和回滚。生产环境关闭 API 进程内兼容 worker，避免多进程重复执行外部副作用。
+
+Docker Compose 中的 PostgreSQL/pgvector 镜像不包含应用迁移，也不从 `/docker-entrypoint-initdb.d` 执行 `apps/api/app/db/migrations`。普通迁移只由 API 镜像打包的迁移目录与 `api-entrypoint.sh` 执行；PostgreSQL advisory lock 覆盖完整扫描，每个未登记文件与其 `app_schema_migrations` 校验和账本记录独立原子提交。校验和不一致会阻止启动。121 显式 cleanup 和 125-128 运行时 concurrent compatibility 是仅有例外。
 
 ### 监控方案
 

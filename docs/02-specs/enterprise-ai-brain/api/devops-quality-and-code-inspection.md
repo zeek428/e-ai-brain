@@ -225,6 +225,7 @@ Content-Type: application/json
 {
   "product_id": "product_001",
   "version_id": "version_001",
+  "collaboration_run_id": "rd_collaboration_run_001",
   "deployment_scheme_id": "deployment_scheme_001",
   "title": "生产部署",
   "requirement_ids": ["requirement_001"],
@@ -239,7 +240,7 @@ Content-Type: application/json
 }
 ```
 
-服务端校验方案属于同产品和环境且处于 active，产品和版本归属正确，需求必须处于 `testing` 或 `ready_for_release`，同版本不存在未关闭 blocker/critical Bug；如传入 `release_readiness_task_id`，必须是同产品版本下已完成的 `release_readiness` 任务。未显式传方案时只允许解析同产品、同环境的 active 默认方案。创建成功后写入 `deployment_requests` 和 `deployment_request_requirements`，并固化 `scheme_snapshot`；后续修改方案不会改变既有部署单。初始状态为 `pending_ops`，同时记录 `deployment_request.created` 审计事件。
+`collaboration_run_id` 是可选 P1 字段，默认部署不传。传入时仅在 `RD_COLLABORATION_DEPLOYMENT_ENABLED=true` 下受理，且必须指向同产品、同版本、需求集合逐项相等、已经固化可信交付证据且处于 `ready_for_release` 的 `delivery_target=deployed` 协作运行；否则分别返回 `RD_COLLABORATION_DEPLOYMENT_DISABLED`、`RD_DELIVERY_EVIDENCE_INCOMPLETE` 或 `RD_DEPLOYMENT_SCOPE_MISMATCH`。服务端同时校验方案属于同产品和环境且处于 active，产品和版本归属正确，需求必须处于 `testing` 或 `ready_for_release`，同版本不存在未关闭 blocker/critical Bug；如传入 `release_readiness_task_id`，必须是同产品版本下已完成的 `release_readiness` 任务。未显式传方案时只允许解析同产品、同环境的 active 默认方案。创建成功后写入 `deployment_requests` 和 `deployment_request_requirements`，固化 `scheme_snapshot`，并以部署单外键、门禁摘要和 `deployment_request.created` 审计共同保存协作运行及证据引用；后续修改方案不会改变既有部署单。初始状态为 `pending_ops`。
 
 具备 `deployment.execute` 的发布负责人或运维人员可启动部署，执行方式完全取自部署单方案快照，客户端无需再指定执行器：
 
@@ -252,7 +253,7 @@ Content-Type: application/json
 
 启动前会执行只读预检并创建前置质量门禁：严格模式必须处于 `deploy_window_start/end` 内，产品/版本/方案快照仍有效，Commit、制品版本和 `artifact_digest` 完整，阻塞 Bug/发布评估通过，回滚配置存在，Runner/Jenkins 就绪且产品环境授权仍 active。任何阻断都会保持 `pending_ops` 并返回结构化阻断项。
 
-启动通过后，部署单、首波 `deployment_runs`、`deployment_run_steps`、关联需求状态、审计和 `execution_outbox_events` 在同一数据库事务提交。API 不直接等待 Runner/Jenkins；execution worker 按幂等键认领派发。执行矩阵如下：
+启动通过后，部署单、首波 `deployment_runs`、`deployment_run_steps`、关联需求状态、审计和 `execution_outbox_events` 在同一数据库事务提交。带 `collaboration_run_id` 的 P1 部署会再次校验冻结边界，并在同一事务把协作运行和产品版本推进为 `deploying`；事务失败时任何一侧都不得可见。API 不直接等待 Runner/Jenkins；execution worker 按幂等键认领派发。执行矩阵如下：
 
 | 部署方式 | 启动行为 | 结果来源 |
 | --- | --- | --- |
@@ -332,7 +333,7 @@ GitHub/GitLab 评论、Review、request changes 和 merge 使用内部 `git_writ
 GET /api/devops/operational-metrics?category=Jenkins%20发布&name=deploy&status=success&page=1&page_size=10&sort_by=updated_at&sort_order=desc
 ```
 
-该接口面向运营治理列表聚合 GitLab 每日代码指标、Jenkins 发布记录、运维部署单和线上运行日志指标，返回统一行字段 `category`、`name`、`value`、`status`、`updated_at` 以及原始上下文字段；运维部署行必须额外保留 `deployment_method`、`executor_channel` 和 `deployment_scheme_id`，供页面准确展示执行方式和操作。支持 `category` 精确筛选、`exclude_category` 精确排除、`name` 文本筛选、`status` 精确筛选、`page/page_size` 服务端分页，`sort_by` 支持 `category/id/name/status/updated_at/value`，`sort_order` 支持 `asc/desc`。PostgreSQL 运行时必须通过 repository SQL read model 聚合查询四类来源，并在 SQL 层完成筛选、排序和分页；MemoryStore 仅保留为测试 helper fallback。日志监控使用 `exclude_category=运维部署`，独立运维部署页面使用 `category=运维部署`；两者不在前端拉全量后本地拼装、排序或分页，登记弹窗仍使用各原始 POST 接口写入真实指标或部署单。服务端必须同时执行类别权限收窄：仅具备 `deployment.read` 时强制限定 `category=运维部署`，仅具备 `devops.read` 时强制排除运维部署，显式查询无权类别返回 `403 FORBIDDEN`。
+该接口面向运维治理列表聚合 GitLab 每日代码指标、Jenkins 发布记录、运维部署单和线上运行日志指标，返回统一行字段 `category`、`name`、`value`、`status`、`updated_at` 以及原始上下文字段；运维部署行必须额外保留 `deployment_method`、`executor_channel` 和 `deployment_scheme_id`，供页面准确展示执行方式和操作。支持 `category` 精确筛选、`exclude_category` 精确排除、`name` 文本筛选、`status` 精确筛选、`page/page_size` 服务端分页，`sort_by` 支持 `category/id/name/status/updated_at/value`，`sort_order` 支持 `asc/desc`。PostgreSQL 运行时必须通过 repository SQL read model 聚合查询四类来源，并在 SQL 层完成筛选、排序和分页；MemoryStore 仅保留为测试 helper fallback。日志监控使用 `exclude_category=运维部署`，独立运维部署页面使用 `category=运维部署`；两者不在前端拉全量后本地拼装、排序或分页，登记弹窗仍使用各原始 POST 接口写入真实指标或部署单。服务端必须同时执行类别权限收窄：仅具备 `deployment.read` 时强制限定 `category=运维部署`，仅具备 `devops.read` 时强制排除运维部署，显式查询无权类别返回 `403 FORBIDDEN`。
 
 线上运行日志运营指标：
 
@@ -581,7 +582,7 @@ MaxCompute 每周用户反馈场景使用 `job_type=user_feedback_insight_extrac
 ]
 ```
 
-运行成功后必须创建 `code_inspection_reports` 和 `code_inspection_findings`；报告返回 `scheduled_job_id`、`scheduled_job_run_id`、`plugin_connection_id`、`plugin_action_id`、`plugin_invocation_log_id`、`committer_count`、`committer_summary`、`created_requirement_ids` 和只读历史 `created_task_ids`，finding 返回提交人、`created_requirement_id` 和只读历史 `created_task_id`，列表接口可用 `committer` 按姓名、邮箱或用户名过滤。达到阈值的问题可创建 `source=code_inspection` 的 Bug，并把报告、finding、规则、文件、行号、提交人和 fingerprint 写入 Bug evidence；同一开放 finding 不重复创建 Bug。v2.0 下，`create_task_for_severe_findings` 仅保留兼容动作名，业务写入改为按 finding/report + 产品 + 开放状态幂等创建或关联正式整改需求，返回 `status=deferred_to_requirement_assessment`、`created_requirement_ids`、`created_task_ids=[]` 和评估入口；不得直接创建 `code_inspection_remediation` 或 `bug_fix` AI 任务。定时作业定义、调度、锁、重试、AI角色/Skill 装配和历史运行解释不变，仅结果动作的研发业务目标改为需求并单独审计。通知动作写入 `code_inspection_notifications`；运行摘要继续包含数据连接、报告、Bug、需求适配、通知和结果写入节点，运营治理详情固定展示来源作业、运行、数据连接、结果动作和插件调用。
+运行成功后必须创建 `code_inspection_reports` 和 `code_inspection_findings`；报告返回 `scheduled_job_id`、`scheduled_job_run_id`、`plugin_connection_id`、`plugin_action_id`、`plugin_invocation_log_id`、`committer_count`、`committer_summary`、`created_requirement_ids` 和只读历史 `created_task_ids`，finding 返回提交人、`created_requirement_id` 和只读历史 `created_task_id`，列表接口可用 `committer` 按姓名、邮箱或用户名过滤。达到阈值的问题可创建 `source=code_inspection` 的 Bug，并把报告、finding、规则、文件、行号、提交人和 fingerprint 写入 Bug evidence；同一开放 finding 不重复创建 Bug。v2.0 下，`create_task_for_severe_findings` 仅保留兼容动作名，业务写入改为按 finding/report + 产品 + 开放状态幂等创建或关联正式整改需求，返回 `status=deferred_to_requirement_assessment`、`created_requirement_ids`、`created_task_ids=[]` 和评估入口；不得直接创建 `code_inspection_remediation` 或 `bug_fix` AI 任务。定时作业定义、调度、锁、重试、AI角色/Skill 装配和历史运行解释不变，仅结果动作的研发业务目标改为需求并单独审计。通知动作写入 `code_inspection_notifications`；运行摘要继续包含数据连接、报告、Bug、需求适配、通知和结果写入节点，运维治理详情固定展示来源作业、运行、数据连接、结果动作和插件调用。
 
 运行实例响应必须包含 `scheduled_job_id`、`collector_run_id`、可选 `source_run_id`、`trigger_type`、`scheduled_for`、`status`、`started_at`、`finished_at`、`records_imported`、`error_code`、`error_message`、`result_summary`、`config_snapshot`、`resolved_agent_snapshot`、`resolved_skill_snapshots`、`resolved_prompt_snapshot`、`tool_policy_snapshot`、`resolved_plugin_snapshot` 和 `plugin_invocation_log_id`；复跑运行若来源存在，还必须返回 `source_run_summary`，字段包括来源运行 `id/status/trigger_type/records_imported/error_code/started_at/finished_at/latency_ms`。任务中心 / 定时作业页面必须支持 `?tab=runs&run_id=<运行 ID>` 深链，加载运行记录后自动切换运行记录页签并打开目标运行详情；若存在 `source_run_summary`，详情页展示“复跑对比”，对比来源运行和本次运行的状态、导入数与来源错误码。`result_summary.execution_nodes.data_connection` 应包含连接 ID、连接环境、明文请求摘要、解析后的输入映射、插件响应摘要、源数据数量、请求方法、请求 URL、HTTP 响应状态和耗时；`runner_execution` 仅在 AI 执行器 Runner 场景出现，应包含 executor type、Runner ID、任务 ID、工作区、任务状态、日志和结果 JSON，Runner 未终态时运行实例保持 `running`；`skill_processing` 应包含 Skill 配置、是否调用模型网关、处理输入、知识引用数量、处理输出、候选结果数量和模型日志 ID；`result_action` 应包含写入目标、写入数量、生成 ID、报告 ID、Bug/需求/通知数量和动作反馈，并复用动作执行 `write_preview`；`task_creation` 作为历史字段保留，v2.0 代码巡检兼容动作返回 `status=deferred_to_requirement_assessment`、`created_task_ids=[]`、`created_requirement_ids` 和对应 Bug/finding ID；当写入目标为 `email_notifications` 时，`result_action.feedback` 至少返回 `delivery_id`、`delivery_status`、`subject`、`sample_records` 和 `write_preview`，页面摘要展示中文写入目标、投递 ID、投递状态和收件人。运行响应应补齐 `result_summary.trace_graph`，DAG 节点按数据连接、Runner 执行、Skill/AI 处理、结果写入、业务写入、Bug/需求/通知等执行顺序展示 `input/output/duration_ms/retry_count/error`；运行详情可从成功运行调用 `POST /api/system/scheduled-job-runs/{run_id}/template` 反向生成作业模板草稿。模型日志仍只记录 provider、model、purpose、tokens、latency、status 和错误元数据，不保存完整 prompt 或完整输出。插件调用日志按管理员调试场景保存并返回明文请求/响应摘要，便于排查三方系统连接和结果写入问题。`POST /run` 仅创建一次运行实例并进入 `queued/running`，不得直接返回伪造业务结果。
 

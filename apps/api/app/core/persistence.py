@@ -9,9 +9,13 @@ from app.core.persistence_repositories import install_snapshot_repositories
 from app.core.persistence_runtime import PostgresRuntimeStore as PostgresRuntimeStore
 from app.core.persistent_memory_store import PersistentMemoryStore as PersistentMemoryStore
 from app.core.product_version_dashboard_read_model import product_version_dashboard_source_rows
+from app.core.repositories.rd_collaboration import (
+    RdCollaborationReadRepository,
+    RdCollaborationRepositoryError,
+)
 
 
-class PostgresSnapshotRepository:
+class PostgresSnapshotRepository(RdCollaborationReadRepository):
     def __init__(
         self,
         database_url: str,
@@ -25,6 +29,10 @@ class PostgresSnapshotRepository:
             max_size=pool_max_size,
         )
         install_snapshot_repositories(self)
+        # Collaboration is a concrete mixin boundary so static and runtime structural
+        # contracts see the same methods. Keep the compatibility attribute for callers
+        # that historically inspected the registered repository.
+        self._rd_collaboration_read_repository = self
         if ensure_schema_compatibility:
             self._ensure_schema_compatibility()
 
@@ -44,352 +52,101 @@ class PostgresSnapshotRepository:
         return self._pool.connection(autocommit=autocommit)
 
     def _ensure_schema_compatibility(self) -> None:
-        """Patch safe additive schema gaps for existing local Postgres volumes."""
-        with self._connect() as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    ALTER TABLE IF EXISTS requirements
-                      ADD COLUMN IF NOT EXISTS assignee text
-                    """
-                )
-                cursor.execute(
-                    """
-                    ALTER TABLE IF EXISTS requirements
-                      ADD COLUMN IF NOT EXISTS source text DEFAULT 'business_department'
-                    """
-                )
-                cursor.execute(
-                    """
-                    UPDATE requirements
-                    SET source = 'business_department'
-                    WHERE source IS NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    ALTER TABLE IF EXISTS requirements
-                      ALTER COLUMN source SET DEFAULT 'business_department',
-                      ALTER COLUMN source SET NOT NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    DO $$
-                    BEGIN
-                      IF to_regclass('public.requirements') IS NOT NULL THEN
-                        CREATE INDEX IF NOT EXISTS idx_requirements_assignee
-                          ON requirements (assignee);
-                        CREATE INDEX IF NOT EXISTS idx_requirements_source_created
-                          ON requirements (source, created_at DESC);
-                      END IF;
-                    END $$;
-                    """
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "028_assistant_message_references.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "036_integration_plugins.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "038_plugin_connection_request_config.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "039_task_center_operational_menus.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "037_knowledge_management_assets.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "040_scheduled_job_knowledge_references.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "041_code_inspection_governance.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "042_code_inspection_committer_dimension.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "043_official_devops_plugins.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "044_scheduled_job_run_source.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "045_scheduled_job_collector_types.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "046_code_inspection_plugin_source.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "047_plugin_connection_last_test_summary.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "048_plugin_connection_test_history.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "049_ai_executor_runners.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "050_code_inspection_remediation_tasks.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "051_ai_executor_runner_controls.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "052_move_rd_tasks_menu.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "053_menu_management.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "054_assistant_action_drafts.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "055_code_inspection_native_scan.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "056_code_inspection_scan_snapshot.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "057_assistant_analysis_drafts.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "058_assistant_action_draft_expiry.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "059_assistant_rd_task_drafts.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "060_scheduled_job_run_permission.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "061_assistant_metrics_and_role_quick_tasks.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "062_assistant_action_draft_idempotency.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "063_assistant_chat_runs.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "064_assistant_action_reference_configs.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "065_assistant_operability_improvements.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "066_rd_task_executor_policies.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "067_execution_trace_diagnostics.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "068_assistant_draft_workbench.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "069_execution_trace_read_model.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "070_code_inspection_suppression_approval.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "071_ai_executor_task_dead_letter.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "072_code_inspection_incremental_snapshot.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "073_code_inspection_risk_acceptance_expiry.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "074_internal_data_source_plugin.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "075_internal_data_source_detail_permission.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "076_assistant_action_naming.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "077_ai_agent_packages.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "078_ai_executor_approval_requests.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "079_plugin_invocation_log_nullable_config_refs.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "080_system_settings.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "081_dingtalk_mcp_plugins.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "082_dingtalk_login_external_identities.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "083_viewer_menu_task_boundary.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "084_viewer_assistant_menu_boundary.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "085_viewer_product_read_menu.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "086_dingtalk_oauth_ephemeral_states.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "087_user_profile_contact.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "088_dingtalk_corp_name.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "089_user_password_login_state.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "090_role_boundary_cleanup.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "091_knowledge_hybrid_search_indexes.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "092_auth_login_challenges.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "093_bug_fix_task_type.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "094_rd_task_executor_policy_code_change_review_mode.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "095_system_health_center.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "096_platform_operations_quality_loop.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "097_system_alert_rules_and_admin_report.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "098_system_alert_notifications.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "099_deployment_requests.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "100_operational_deployment_menu.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "101_deployment_strategies.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "102_autonomous_delivery_governance.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "103_deployment_safety_enforcement.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "104_execution_resource_menu.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "105_knowledge_multimodal_governance.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "106_trusted_execution_attestations.sql",
-                )
-                self._apply_additive_migration(
-                    cursor,
-                    "107_trusted_delivery_records.sql",
-                )
+        """Keep runtime compatibility limited to non-transactional dispatch indexes.
+
+        Ordinary additive migrations are owned by the API entrypoint.  They
+        must not be replayed by every API or Worker process, because that
+        would make startup order a second schema migration control plane.
+        """
+        with self._connect(autocommit=True) as connection:
+            for filename, index_name in (
+                ("125_rd_dispatch_due_index.sql", "idx_rd_work_items_dispatch_due"),
+                ("126_rd_dispatch_page_index.sql", "idx_rd_work_items_dispatch_due_page"),
+                ("127_rd_active_run_dispatch_index.sql", "idx_rd_collaboration_runs_status_id"),
+                (
+                    "128_rd_dependency_successor_index.sql",
+                    "idx_rd_work_item_dependencies_successor",
+                ),
+            ):
+                self._ensure_concurrent_index_migration(connection, filename, index_name)
 
     def next_id(self, prefix: str) -> str:
         return self._system_state_repository.next_id(prefix)
 
-    def _apply_additive_migration(self, cursor: Any, filename: str) -> None:
+    def _ensure_concurrent_index_migration(
+        self,
+        connection: Any,
+        filename: str,
+        index_name: str,
+    ) -> None:
+        """Install one large compatibility index once without blocking writers."""
+        if not connection.autocommit:
+            raise RuntimeError("concurrent index migrations require an autocommit connection")
+        if not index_name.replace("_", "").isalnum():
+            raise RuntimeError(f"unsafe compatibility index name: {index_name}")
         migration_path = Path(__file__).resolve().parents[1] / "db" / "migrations" / filename
         if not migration_path.exists():
+            raise RuntimeError(f"missing migration file: {filename}")
+        migration_lock_key = "schema-index:rd-dispatch-scaling"
+        acquired = connection.execute(
+            "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+            (migration_lock_key,),
+        ).fetchone()
+        if acquired is None or not bool(acquired[0]):
             return
-        for statement in migration_path.read_text(encoding="utf-8").split(";"):
-            sql = statement.strip()
-            if sql:
-                cursor.execute(sql)
+        try:
+            index_table = {
+                "idx_rd_work_items_dispatch_due": "rd_work_items",
+                "idx_rd_work_items_dispatch_due_page": "rd_work_items",
+                "idx_rd_collaboration_runs_status_id": "rd_collaboration_runs",
+                "idx_rd_work_item_dependencies_successor": "rd_work_item_dependencies",
+            }.get(index_name)
+            if index_table is None:
+                raise RuntimeError(f"unsupported compatibility index: {index_name}")
+            table_exists = connection.execute(
+                "SELECT to_regclass(%s)",
+                (f"public.{index_table}",),
+            ).fetchone()
+            if table_exists is None or table_exists[0] is None:
+                # A Worker can start after the API container starts but before
+                # its entrypoint has committed the ordinary schema ledger.
+                # Defer to the API's later compatibility pass instead of
+                # issuing concurrent DDL against an absent table.
+                return
+            existing = connection.execute(
+                """
+                SELECT index_state.indisvalid AND index_state.indisready
+                FROM pg_class AS index_class
+                JOIN pg_namespace AS index_namespace
+                  ON index_namespace.oid = index_class.relnamespace
+                JOIN pg_index AS index_state
+                  ON index_state.indexrelid = index_class.oid
+                WHERE index_namespace.nspname = 'public'
+                  AND index_class.relname = %s
+                """,
+                (index_name,),
+            ).fetchone()
+            if existing is not None and bool(existing[0]):
+                return
+            if existing is not None:
+                connection.execute(
+                    f'DROP INDEX CONCURRENTLY IF EXISTS public."{index_name}"'
+                )
+            migration_sql = migration_path.read_text(encoding="utf-8").strip()
+            expected_prefix = "CREATE INDEX IF NOT EXISTS"
+            if not migration_sql.startswith(expected_prefix):
+                raise RuntimeError(f"{filename} is not a single compatible index migration")
+            concurrent_sql = migration_sql.replace(
+                expected_prefix,
+                "CREATE INDEX CONCURRENTLY IF NOT EXISTS",
+                1,
+            )
+            connection.execute(concurrent_sql)
+        finally:
+            connection.execute(
+                "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                (migration_lock_key,),
+            )
 
     def load(self) -> dict[str, Any] | None:
         return self._system_state_repository.load_snapshot()
@@ -654,6 +411,14 @@ class PostgresSnapshotRepository:
 
     def load_requirements(self) -> dict[str, Any]:
         return self._requirement_read_repository.load_requirements()
+
+    def get_open_requirement_by_source_adapter_key(
+        self,
+        source_adapter_key: str,
+    ) -> dict[str, Any] | None:
+        return self._requirement_read_repository.get_open_requirement_by_source_adapter_key(
+            source_adapter_key
+        )
 
     def list_product_version_summaries(self, *, active_only: bool = False) -> list[dict[str, Any]]:
         return self._product_config_read_repository.list_product_version_summaries(
@@ -1144,6 +909,8 @@ class PostgresSnapshotRepository:
     def count_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -1155,6 +922,8 @@ class PostgresSnapshotRepository:
         version_id: str | None = None,
     ) -> int:
         return self._bug_read_repository.count_bug_summaries(
+            assignee=assignee,
+            created_by=created_by,
             module=module,
             product_id=product_id,
             product_scope_ids=product_scope_ids,
@@ -1169,6 +938,8 @@ class PostgresSnapshotRepository:
     def list_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         product_scope_ids: list[str] | None = None,
@@ -1184,6 +955,8 @@ class PostgresSnapshotRepository:
         sort_order: str = "desc",
     ) -> list[dict[str, Any]]:
         return self._bug_read_repository.list_bug_summaries(
+            assignee=assignee,
+            created_by=created_by,
             module=module,
             product_id=product_id,
             product_scope_ids=product_scope_ids,
@@ -1776,6 +1549,18 @@ class PostgresSnapshotRepository:
             record_type=record_type,
         )
 
+    def list_rd_delivery_evidence_records(
+        self,
+        *,
+        product_scope_ids: list[str] | None = None,
+        record_type: str,
+    ) -> list[dict[str, Any]]:
+        """Read immutable R&D Git delivery evidence, never mutable delivery rows."""
+        return self._execution_governance_read_repository.list_rd_delivery_evidence_records(
+            product_scope_ids=product_scope_ids,
+            record_type=record_type,
+        )
+
     def list_agent_loop_runs(
         self,
         *,
@@ -1868,6 +1653,9 @@ class PostgresSnapshotRepository:
             status=status,
         )
 
+    def get_external_event_inbox(self, event_id: str) -> dict[str, Any] | None:
+        return self._execution_governance_read_repository.get_external_event_inbox(event_id)
+
     def count_rd_task_executor_policies(
         self,
         *,
@@ -1916,12 +1704,15 @@ class PostgresSnapshotRepository:
 
     def save_rd_task_executor_policy_record(
         self,
-        policy: dict[str, Any],
+        record: dict[str, Any],
         *,
+        expected_policy_version: int | None = None,
         audit_event: dict[str, Any] | None = None,
-    ) -> None:
-        self._task_read_repository.save_rd_task_executor_policy_record(
-            policy,
+    ) -> dict[str, Any]:
+        return RdCollaborationReadRepository.save_rd_task_executor_policy_record(
+            self,
+            record,
+            expected_policy_version=expected_policy_version,
             audit_event=audit_event,
         )
 
@@ -2796,6 +2587,86 @@ class PostgresSnapshotRepository:
             audit_event=audit_event,
         )
 
+    def create_or_get_open_requirement_for_source(
+        self,
+        record: dict[str, Any],
+        *,
+        audit_event: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        return self._requirement_read_repository.create_or_get_open_requirement_for_source(
+            record,
+            audit_event=audit_event,
+        )
+
+    def save_requirement_revision_with_assessment_supersession(
+        self,
+        record: dict[str, Any],
+        *,
+        audit_event: dict[str, Any] | None = None,
+    ) -> None:
+        self._requirement_read_repository.save_requirement_revision_with_assessment_supersession(
+            record,
+            audit_event=audit_event,
+        )
+
+    def update_requirement_assessment(
+        self,
+        assessment: dict[str, Any],
+        *,
+        expected_version: int,
+        audit_event: dict[str, Any] | None = None,
+        requirement: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self._requirement_read_repository.update_requirement_assessment(
+            assessment,
+            expected_version=expected_version,
+            audit_event=audit_event,
+            requirement=requirement,
+        )
+
+    def update_requirement_assessment_opinion(self, opinion: dict[str, Any]) -> dict[str, Any]:
+        return self._requirement_read_repository.update_requirement_assessment_opinion(opinion)
+
+    def complete_ai_assessment_execution(
+        self,
+        *,
+        execution_id: str,
+        opinion: dict[str, Any],
+        runner_id: str | None = None,
+        model_invocation_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._requirement_read_repository.complete_ai_assessment_execution(
+            execution_id=execution_id,
+            opinion=opinion,
+            runner_id=runner_id,
+            model_invocation_id=model_invocation_id,
+        )
+
+    def submit_assessment_answers(
+        self,
+        *,
+        assessment_id: str,
+        expected_version: int,
+        answers: dict[str, Any],
+        actor_id: str,
+    ) -> dict[str, Any]:
+        return self._requirement_read_repository.submit_assessment_answers(
+            assessment_id=assessment_id,
+            expected_version=expected_version,
+            answers=answers,
+            actor_id=actor_id,
+        )
+
+    def get_requirement_assessment_command(
+        self, *, assessment_id: str, operation: str, idempotency_key: str
+    ) -> dict[str, Any] | None:
+        return self._requirement_read_repository.get_requirement_assessment_command(
+            assessment_id=assessment_id, operation=operation, idempotency_key=idempotency_key
+        )
+
+    def save_requirement_assessment_command(self, command: dict[str, Any]) -> dict[str, Any]:
+        return self._requirement_read_repository.save_requirement_assessment_command(command)
+
     def delete_requirement_record(
         self,
         record_id: str,
@@ -2902,15 +2773,19 @@ class PostgresSnapshotRepository:
         graph_run: dict[str, Any] | None = None,
         checkpoint: dict[str, Any] | None = None,
         model_log: dict[str, Any] | None = None,
+        code_review_report: dict[str, Any] | None = None,
     ) -> None:
-        self._task_read_repository.save_task_state_records(
-            task=task,
-            audit_events=audit_events,
-            reviews=reviews,
-            graph_run=graph_run,
-            checkpoint=checkpoint,
-            model_log=model_log,
-        )
+        kwargs = {
+            "task": task,
+            "audit_events": audit_events,
+            "reviews": reviews,
+            "graph_run": graph_run,
+            "checkpoint": checkpoint,
+            "model_log": model_log,
+        }
+        if code_review_report is not None:
+            kwargs["code_review_report"] = code_review_report
+        self._task_read_repository.save_task_state_records(**kwargs)
 
     def save_workflow_runtime(self, payload: dict[str, Any]) -> None:
         self._task_read_repository.save_workflow_runtime(payload)
@@ -3039,6 +2914,40 @@ class PostgresSnapshotRepository:
             record_type=record_type,
         )
 
+    def save_rd_delivery_evidence_record(
+        self,
+        *,
+        record: dict[str, Any],
+        record_type: str,
+    ) -> dict[str, Any]:
+        return self._execution_governance_read_repository.save_rd_delivery_evidence_record(
+            record=record,
+            record_type=record_type,
+        )
+
+    def save_rd_git_delivery_bundle(
+        self,
+        *,
+        delivery: dict[str, Any],
+        outbox_event: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Append local delivery fact and its mutually-bound push intent together."""
+        return self._execution_governance_read_repository.save_rd_git_delivery_bundle(
+            delivery=delivery,
+            outbox_event=outbox_event,
+        )
+
+    def save_rd_git_reconciliation_bundle(
+        self,
+        *,
+        reconciliation: dict[str, Any],
+        outbox_event: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        return self._execution_governance_read_repository.save_rd_git_reconciliation_bundle(
+            reconciliation=reconciliation,
+            outbox_event=outbox_event,
+        )
+
     def save_execution_resource_grant_record(
         self,
         record: dict[str, Any],
@@ -3071,6 +2980,21 @@ class PostgresSnapshotRepository:
         run: dict[str, Any],
     ) -> None:
         self._execution_governance_read_repository.save_quality_gate_bundle_record(
+            audit_events=audit_events,
+            checks=checks,
+            run=run,
+        )
+
+    def save_quality_gate_completion_bundle_record(
+        self,
+        *,
+        acceptance_runs: list[dict[str, Any]],
+        audit_events: list[dict[str, Any]] | None,
+        checks: list[dict[str, Any]],
+        run: dict[str, Any],
+    ) -> None:
+        self._execution_governance_read_repository.save_quality_gate_completion_bundle_record(
+            acceptance_runs=acceptance_runs,
             audit_events=audit_events,
             checks=checks,
             run=run,
@@ -3142,6 +3066,53 @@ class PostgresSnapshotRepository:
             run=run,
             steps=steps,
         )
+
+    def create_rd_policy_controlled_deployment_dispatch_transaction(
+        self,
+        *,
+        audit_events: list[dict[str, Any]],
+        collaboration_run_id: str,
+        deployment: dict[str, Any],
+        outbox_event: dict[str, Any],
+        requirements: list[dict[str, Any]],
+        run: dict[str, Any],
+        steps: list[dict[str, Any]],
+    ) -> dict[str, dict[str, Any]]:
+        """Atomically enter an approved collaboration deployment and dispatch it.
+
+        The regular deployment domain retains ownership of the request, run,
+        requirement and Outbox rows.  This bridge only shares its transaction
+        with the frozen collaboration state transition, so either both domains
+        observe the deployment or neither does.
+        """
+        existing_run_id = deployment.get("collaboration_run_id")
+        if existing_run_id not in {None, collaboration_run_id}:
+            raise RdCollaborationRepositoryError(
+                "RD_DEPLOYMENT_SCOPE_MISMATCH",
+                "deployment bundle is bound to another collaboration run",
+            )
+        persisted_deployment = {
+            **deployment,
+            "collaboration_run_id": collaboration_run_id,
+        }
+        governance_writes = self._execution_governance_read_repository._write_repository
+        with self._connect(autocommit=False) as connection:
+            with connection.cursor() as cursor:
+                state = self._enter_rd_policy_controlled_deployment_cursor(
+                    cursor,
+                    collaboration_run_id=collaboration_run_id,
+                    deployment_request_id=str(persisted_deployment["id"]),
+                )
+                governance_writes._create_deployment_dispatch_transaction_cursor(
+                    cursor,
+                    audit_events=audit_events,
+                    deployment=persisted_deployment,
+                    outbox_event=outbox_event,
+                    requirements=requirements,
+                    run=run,
+                    steps=steps,
+                )
+                return state
 
     def save_deployment_dispatch_failure_transaction(
         self,
@@ -3447,6 +3418,19 @@ class PostgresSnapshotRepository:
             audit_event=audit_event,
         )
 
+    def save_generic_ai_executor_approval_bundle(
+        self,
+        *,
+        action: dict[str, Any] | None,
+        approval_request: dict[str, Any] | None,
+        audit_events: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        return self._plugin_read_repository.save_generic_ai_executor_approval_bundle(
+            action=action,
+            approval_request=approval_request,
+            audit_events=audit_events,
+        )
+
     def delete_plugin_action_record(
         self,
         action_id: str,
@@ -3501,6 +3485,34 @@ class PostgresSnapshotRepository:
             task,
             audit_event=audit_event,
         )
+
+    def list_ai_executor_approval_requests(
+        self,
+        *,
+        action_id: str | None = None,
+        runner_id: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._plugin_read_repository.list_ai_executor_approval_requests(
+            action_id=action_id,
+            runner_id=runner_id,
+            status=status,
+        )
+
+    def save_ai_executor_approval_request_record(
+        self,
+        approval_request: dict[str, Any],
+        *,
+        audit_event: dict[str, Any] | None = None,
+    ) -> None:
+        self._plugin_read_repository.save_ai_executor_approval_request_record(
+            approval_request,
+            audit_event=audit_event,
+        )
+
+    def upsert_ai_executor_tasks(self, cursor: Any, tasks: dict[str, dict[str, Any]]) -> None:
+        """Cursor-scoped task write used by assessment orchestration transactions."""
+        self._plugin_read_repository.upsert_ai_executor_tasks(cursor, tasks)
 
     def save_pending_attribution(self, payload: dict[str, Any]) -> None:
         self._operational_collection_read_repository.save_pending_attribution(payload)

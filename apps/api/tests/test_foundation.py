@@ -668,7 +668,6 @@ def test_role_catalog_defines_supported_mvp_roles():
         json={
             "username": "bad-role@example.com",
             "display_name": "Bad Role",
-            "password": "password123",
             "roles": ["viewer", "undefined_role"],
             "status": "active",
         },
@@ -682,7 +681,6 @@ def test_role_catalog_defines_supported_mvp_roles():
         json={
             "username": "duplicate-role@example.com",
             "display_name": "Duplicate Role",
-            "password": "password123",
             "roles": ["viewer", "viewer"],
             "status": "active",
         },
@@ -743,7 +741,6 @@ def test_user_list_supports_server_pagination_sort_filters_and_observability():
             headers=headers,
             json={
                 "display_name": display_name,
-                "password": "password123",
                 "roles": ["viewer"],
                 "status": status,
                 "username": username,
@@ -886,19 +883,35 @@ def test_ai_executor_official_default_docs_match_model_gateway_template():
     assert "`executor_type=codex`" not in integration_plugin_line
 
 
-def test_postgres_repository_patches_additive_schema_gaps_for_existing_volumes():
+def test_postgres_repository_only_owns_explicit_runtime_schema_compatibility():
     source = Path("app/core/persistence.py").read_text()
 
     assert "_ensure_schema_compatibility" in source
     assert "ensure_schema_compatibility: bool = False" in source
-    assert "ADD COLUMN IF NOT EXISTS assignee text" in source
-    assert "idx_requirements_assignee" in source
+    assert "ADD COLUMN IF NOT EXISTS assignee text" not in source
+    assert "idx_requirements_assignee" not in source
+    assert '"125_rd_dispatch_due_index.sql"' in source
 
     main_source = Path("app/main.py").read_text()
     assert "ensure_schema_compatibility=not _is_test_env()" in main_source
 
+    entrypoint_source = (
+        Path(__file__).resolve().parents[3] / "infra" / "docker" / "api-entrypoint.sh"
+    ).read_text()
+    assert 'for path in sorted(migration_dir.glob("*.sql")):' in entrypoint_source
+    assert "app_schema_migrations" in entrypoint_source
+
 
 def test_all_structured_tables_define_created_and_updated_timestamps():
+    immutable_created_at_only_tables = {
+        "rd_task_executor_policy_snapshots",
+        "rd_task_executor_policy_snapshot_sources",
+        "rd_collaboration_run_requirements",
+        "rd_scope_change_request_operations",
+            "rd_command_idempotency_records",
+            "rd_delivery_evidence_records",
+            "role_feedback_records",
+    }
     missing: list[str] = []
     for migration_path in sorted(Path("app/db/migrations").glob("*.sql")):
         migration = migration_path.read_text()
@@ -909,9 +922,22 @@ def test_all_structured_tables_define_created_and_updated_timestamps():
         ):
             table_name = match.group(1)
             table_body = match.group(2)
-            for column_name in ("created_at", "updated_at"):
+            required_columns = (
+                ("created_at",)
+                if table_name in immutable_created_at_only_tables
+                else ("created_at", "updated_at")
+            )
+            for column_name in required_columns:
                 if not re.search(rf"\b{column_name}\s+timestamptz\b", table_body):
                     missing.append(f"{migration_path.name}:{table_name}.{column_name}")
+
+            if table_name in immutable_created_at_only_tables and re.search(
+                r"\bupdated_at\s+timestamptz\b",
+                table_body,
+            ):
+                missing.append(
+                    f"{migration_path.name}:{table_name}.updated_at must be absent",
+                )
 
     assert missing == []
 

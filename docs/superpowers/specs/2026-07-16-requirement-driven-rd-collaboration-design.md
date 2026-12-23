@@ -241,10 +241,10 @@ plan_work_items
 - `ai_task_graph` 和 `rd_collaboration_graph` 编译时统一装配 PostgreSQL Checkpointer。
 - 每个 Graph Run 使用稳定 `thread_id`，Checkpoint 按图版本和业务主体隔离。
 - 等待人工、工作项、Runner、质量门禁或部署结果时执行真实中断，不用进程内等待或轮询保持上下文。
-- 人工决策和协同事件携带幂等事件 ID，先写入持久化 Inbox/`rd_collaboration_events`，再通过 Outbox 唤醒 Graph Run，并从最后成功 Checkpoint 恢复。
-- PostgreSQL 领域表和事件 Inbox 是业务事实源。消费事件、推进业务状态、审计和待派发 Outbox 在领域事务中原子提交；官方 Checkpointer 可以使用独立连接提交执行游标，不宣称与领域事务跨连接原子提交。
+- 人工决策和协同事件携带幂等事件 ID，先写入持久化 Inbox/`rd_collaboration_events`。内部协同图投影工作者轮询未写入 Checkpoint 的不可变协同事件，唤醒 Graph Run 并从最后成功 Checkpoint 恢复；此内部投影不写入 `execution_outbox_events`。Runner、Git 和部署等外部副作用仍通过 Outbox 派发。
+- PostgreSQL 领域表和事件 Inbox 是业务事实源。消费事件、推进业务状态、审计和需要外部副作用的待派发 Outbox 在领域事务中原子提交；官方 Checkpointer 可以使用独立连接提交执行游标，不宣称与领域事务跨连接原子提交。
 - Graph 节点每次恢复都重新读取领域状态，只提交带幂等键的领域命令。若业务事务已成功而 Checkpoint 写入失败，重复恢复会读取已完成命令并安全前进；若 Checkpoint 已写而业务命令失败，事件仍保持可重试且节点不会把 Checkpoint 当作业务完成证据。
-- 同一事件 ID、领域命令幂等键和 Outbox 幂等键形成三层去重；重复事件只返回已有结果，不重复派发 Runner、Git 或部署副作用。
+- 同一事件 ID、领域命令幂等键和（需要外部派发时的）Outbox 幂等键形成三层去重；重复事件只返回已有结果，不重复派发 Runner、Git 或部署副作用。
 - Checkpoint 恢复失败、图版本不兼容或事件缺失时进入人工接管，不允许从头静默重跑。
 
 ### 不直接复用的部分
@@ -448,7 +448,7 @@ approved + iteration assignment -> planned
 
 岗位定义职责，员工承担岗位，执行器为 AI 员工提供运行能力。LLM 只可在策略声明的岗位范围和员工候选中建议负责人；协同引擎分别解析 AI 员工身份与本次执行器。真人账号被分配到席位前必须同时通过系统 RBAC 权限和产品数据范围校验；研发岗位本身不产生授权。AI 数字员工通过受控服务身份、执行器资源授权和工具策略获得最小权限，员工档案本身不产生授权。
 
-`actor_mode=human` 时执行器为空，P0 通过 `actor_selector.user_ids` 从显式用户列表中选择，并逐人校验系统权限和产品范围；`actor_mode=ai` 时通过 `actor_selector.ai_employee_ids` 选择 active AI 数字员工，再使用岗位绑定中的 `executor_profile_id`；`actor_mode=hybrid` 时必须明确 human-first 或 ai-first。若存在多个合格真人，P0 由项目负责人确认具体席位，不基于尚未建设的排班或容量数据自动选人。团队、岗位资格目录、可用日历和容量自动调度放到 P2。最终席位同时冻结员工主体和执行器，不能因账号、岗位、员工或策略配置变化而丢失历史解释。
+`actor_mode=human` 时执行器为空，P0 通过 `actor_selector.user_ids` 从显式用户列表中选择，并逐人校验系统权限和产品范围；`actor_mode=ai` 时通过 `actor_selector.ai_employee_ids` 选择 active AI 数字员工，再使用岗位绑定中的 `executor_profile_id`；`actor_mode=hybrid` 时必须明确 human-first 或 ai-first。若存在多个合格真人，P0 由项目负责人确认具体席位，不基于尚未建设的排班或日历数据自动选人。P1 将每个 AI 席位的正整数 `capacity` 冻结到运行；调度器只按该冻结值控制并发，不因后续策略修改或临时真人候选改变运行。团队候选池、岗位资格目录、可用日历和跨运行自动选人仍放到 P2。最终席位同时冻结员工主体、执行器和容量，不能因账号、岗位、员工或策略配置变化而丢失历史解释。
 
 执行器不可用时按策略备用顺序重试。无可用备用执行器、超过等待时间或信任域不满足时，工作项进入阻塞并转真人，不允许 LLM 临时选择未授权执行器。
 
@@ -523,7 +523,7 @@ rd_collaboration_run
 - `rd_task_executor_policy_snapshot_sources`：version_resolved 快照与每条需求 final/effective 快照的不可变关系，保存 requirement/assessment 来源和 `created_at` 并强制同一策略版本。
 - `rd_collaboration_runs`：版本级协同运行和策略快照引用，保存 `run_generation/supersedes_run_id` 与运行级暂停恢复元数据；终态不可重开。
 - `rd_collaboration_run_requirements`：运行内逐需求不可变范围，冻结需求修订、accepted assessment、final/effective snapshot、验收标准和仓库范围哈希，并与策略来源逐条完全对应。
-- `rd_run_seats`：本次运行的岗位席位、真人用户或 AI 数字员工、执行器和容量快照；AI 席位分别保存员工 ID 与执行器 ID。
+- `rd_run_seats`：本次运行的岗位席位、真人用户或 AI 数字员工、执行器和容量快照；AI 席位分别保存员工 ID、执行器 ID 和大于零的冻结 `capacity`。
 - `rd_role_sessions`：席位在本次运行内的连续上下文、交接摘要和恢复游标；业务状态仍以工作项和事件表为准。
 - `rd_work_items`：工作项、负责人岗位、审核岗位、交付物、验收标准和状态。
 - `rd_work_item_dependencies`：依赖边和依赖类型。
@@ -572,9 +572,11 @@ rd_collaboration_run
 
 ### 调度
 
-只有依赖已通过、员工可用、权限有效、预算充足、工作区准备完成且无资源冲突的工作项才能进入 `ready`。AI 工作项由调度器原子领取；真人工作项进入个人待办，可接受、转交或拒绝。
+只有依赖已通过、员工可用、权限有效、预算充足、工作区准备完成且无资源冲突的工作项才能进入 `ready`。P1 的实现工作项必须在输入契约中声明仓库 ID、相对路径和 `read/write` 资源意图；平台检测同仓库重叠路径的无序 write/write 声明，按稳定优先级新增 `finish_to_start` 依赖并保存冲突证据。AI 工作项由调度器以席位锁和运行中工作项计数原子领取；已达到冻结容量时保持 `ready` 并返回可重试的容量延后，不创建临时任务或 attempt。真人工作项进入个人待办，可接受、转交或拒绝。
 
-并行编码使用独立 worktree 和分支。多个工作项触碰相同高冲突文件时，调度器串行化或创建显式集成工作项。集成人负责合并和冲突处理，普通开发 Agent 不直接覆盖其他工作项成果。
+自动派发的候选 reservation 只表示扫描时可尝试，不授予跨事务执行权。最终 bundle 事务先以不加锁查询取得父运行 ID，再统一按 `rd_collaboration_runs FOR UPDATE -> rd_work_items FOR UPDATE` 加锁；两把锁取得后重新校验工作项归属、父运行活动状态、工作项状态、version 与 due，再继续席位、安全审批和 bundle 写入。cancel、运行 suspend 与最终派发使用相同的父聚合优先锁序，因此并发竞争不能形成 SQLSTATE `40P01`；锁后发现 `waiting_human`、终态、取消或陈旧 reservation 时整体无副作用退出。
+
+并行编码使用独立 worktree 和分支。多个工作项触碰同仓库同一路径或父子路径的 write 声明时，调度器确定性串行化；无法通过依赖安全表达的冲突才创建显式集成工作项或人工决策。集成人负责合并和冲突处理，普通开发 Agent 不直接覆盖其他工作项成果。
 
 ### 协作事件
 
@@ -857,7 +859,8 @@ Bug、代码巡检、用户反馈、线上异常和定时分析的研发建议�
 
 ### P1：高级并行、经验治理和可选部署
 
-- 高级文件冲突预测、容量感知并行调度、跨仓库集成优化和复杂失败恢复。
+- P1 已覆盖以显式仓库/路径资源声明为依据的同仓库 write/write 冲突预测、确定性依赖串行化，以及按运行冻结 AI 席位容量的原子派发和容量延后；版本总览展示可用/已用容量和已串行化冲突数。
+- 跨仓库语义冲突预测、基于历史吞吐的容量优化、团队日历和复杂失败恢复仍为后续增强。
 - 基于 P0 不可变岗位反馈证据和统一策略中的安全默认 `experience_reuse_config`，增加经验聚合、候选审核生命周期、管理页面和后续协作受控检索。
 - 按策略接入 `request_only/approval_then_execute/gated_auto` 部署。
 - 运行中策略变更的差异评估与后继 generation 迁移、备用执行器和人工接管。
@@ -879,7 +882,7 @@ Bug、代码巡检、用户反馈、线上异常和定时分析的研发建议�
 - 按业务大脑、产品和仓库范围整理现有策略，把旧任务类型执行配置转换为统一策略和岗位绑定；无法唯一归并或缺少必需岗位的策略标记为 `invalid`，补齐前不能启动研发。
 - 为迁移后的策略写入安全默认值：`delivery_target=ready_for_release`、部署禁用、人工审核、预算上限和独立质量门禁。
 - `cutover_locked` 切换事务执行最终数据校验、取消 draft 旧 AI 任务、写迁移审计、启用 v2 契约并设置 `rd_collaboration_schema_version=2`。切换成功后新应用只读写新规则，旧应用不得重新接入。
-- 新应用在旧字段仍存在但不再读取的状态下启动；健康检查、策略解析、评估和只读页面验证通过后记录健康标记，再由显式 cutover cleanup 命令以单事务执行清理迁移，删除旧顶层字段和约束。破坏性清理不接入启动时自动 additive migration runner。清理失败不回退业务规则，但保持维护状态并允许修复后重试；不能重新开放旧写路径。
+- 全新与存量 PostgreSQL volume 使用同一迁移控制面：PostgreSQL initdb 不挂载或打包应用 SQL，API image 打包 `/app/app/db/migrations` 并由 entrypoint 执行普通 additive migrations。新应用在旧字段仍存在但不再读取的状态下启动；健康检查、策略解析、评估和只读页面验证通过后记录健康标记，再由显式 cutover cleanup 命令以单事务执行迁移 121 清理旧研发命令记录。破坏性清理不接入启动时自动 additive migration runner。普通 API 启动还必须跳过派发大索引迁移 125-128，由非测试 API repository compatibility 初始化在 autocommit 连接上使用共享的非阻塞 advisory lock、catalog valid/ready 校验和 concurrent index DDL 创建或修复；并发实例未获锁即继续启动，后续启动再次校验。清理或索引创建失败不回退业务规则；cleanup 失败保持维护状态并允许修复后重试，不能重新开放旧写路径。
 - 清理成功后按顺序恢复 v2 协同 Worker、验证 Worker/Schema/图版本一致、执行 v2 需求评估与协作写入冒烟检查，再以健康标记和 Schema 版本作前置条件把围栏从 `cutover_locked` 置为 `disabled`。解除围栏只开放 v2 写路径，旧请求继续返回迁移错误；任一步失败都保持 `cutover_locked` 并可幂等向前重试。
 - 已完成任务和历史运行不重算，其冻结快照只用于审计。现有 `draft` AI 任务统一标记为 `cancelled/superseded_by_v2_migration`，来源需求重新进入正式评估；历史失败任务如需继续处理也必须从来源需求进入协作。
 - 现有未启动需求必须先完成正式需求评估；规划中版本补齐新策略引用后才能启动研发协同。

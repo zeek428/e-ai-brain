@@ -19,11 +19,9 @@ class TaskReadRepository:
         upsert_requirements: Callable[[Any, dict[str, dict[str, Any]]], None] | None = None,
         upsert_audit_events: Callable[[Any, list[dict[str, Any]]], None] | None = None,
         upsert_model_gateway_logs: Callable[[Any, list[dict[str, Any]]], None] | None = None,
-        upsert_code_review_reports: Callable[[Any, dict[str, dict[str, Any]]], None]
-        | None = None,
+        upsert_code_review_reports: Callable[[Any, dict[str, dict[str, Any]]], None] | None = None,
         upsert_bugs: Callable[[Any, dict[str, dict[str, Any]]], None] | None = None,
-        upsert_knowledge_deposits: Callable[[Any, dict[str, dict[str, Any]]], None]
-        | None = None,
+        upsert_knowledge_deposits: Callable[[Any, dict[str, dict[str, Any]]], None] | None = None,
     ) -> None:
         self._connect = connect
         self._upsert_requirements = upsert_requirements
@@ -38,6 +36,7 @@ class TaskReadRepository:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 ai_tasks = self._load_ai_tasks(cursor)
+                self._hydrate_task_runtime_links(cursor, ai_tasks)
         return {"ai_tasks": ai_tasks}
 
     def save_ai_tasks(self, payload: dict[str, Any]) -> None:
@@ -72,7 +71,9 @@ class TaskReadRepository:
             clauses.append("status = %s")
             params.append(status)
         if task_type is not None:
-            clauses.append("task_type = %s")
+            clauses.append(
+                "COALESCE(strategy_config->'matching_config'->'task_types', '[]'::jsonb) ? %s"
+            )
             params.append(task_type)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._connect() as connection:
@@ -85,7 +86,7 @@ class TaskReadRepository:
                            timeout_seconds, priority, status, created_by, created_at, updated_at,
                            autonomy_mode, max_iterations, max_duration_seconds,
                            token_budget, cost_budget, quality_gate_policy_id,
-                           auto_merge_risk_threshold
+                           auto_merge_risk_threshold, policy_version
                     FROM rd_task_executor_policies
                     {where}
                     ORDER BY priority ASC, task_type ASC, product_id NULLS FIRST, id ASC
@@ -166,7 +167,7 @@ class TaskReadRepository:
                            policy.autonomy_mode, policy.max_iterations,
                            policy.max_duration_seconds, policy.token_budget,
                            policy.cost_budget, policy.quality_gate_policy_id,
-                           policy.auto_merge_risk_threshold,
+                           policy.auto_merge_risk_threshold, policy.policy_version,
                            product.name AS product_name,
                            repository.name AS repository_name,
                            repository.default_branch AS repository_default_branch,
@@ -203,10 +204,20 @@ class TaskReadRepository:
             clauses.append("policy.status = %s")
             params.append(status)
         if task_type is not None:
-            clauses.append("policy.task_type = %s")
+            clauses.append(
+                "COALESCE(policy.strategy_config->'matching_config'->'task_types', "
+                "'[]'::jsonb) ? %s"
+            )
             params.append(task_type)
         if executor_type is not None:
-            clauses.append("policy.executor_type = %s")
+            clauses.append(
+                "EXISTS ("
+                "SELECT 1 FROM rd_task_executor_policy_role_bindings AS binding "
+                "JOIN rd_executor_profiles AS profile "
+                "ON profile.id = binding.primary_executor_profile_id "
+                "WHERE binding.policy_id = policy.id AND binding.status = 'active' "
+                "AND profile.status = 'active' AND profile.executor_type = %s)"
+            )
             params.append(executor_type)
         if name:
             clauses.append("LOWER(policy.name) LIKE %s")
@@ -403,6 +414,9 @@ class TaskReadRepository:
                 }
             )
         if len(row) > metadata_offset:
+            policy["policy_version"] = int(row[metadata_offset] or 1)
+            metadata_offset += 1
+        if len(row) > metadata_offset:
             policy["product_name"] = row[metadata_offset]
             policy["repository_name"] = row[metadata_offset + 1]
             policy["repository_default_branch"] = row[metadata_offset + 2]
@@ -545,6 +559,7 @@ class TaskReadRepository:
         graph_run: dict[str, Any] | None = None,
         checkpoint: dict[str, Any] | None = None,
         model_log: dict[str, Any] | None = None,
+        code_review_report: dict[str, Any] | None = None,
     ) -> None:
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -556,6 +571,15 @@ class TaskReadRepository:
                     self.upsert_human_reviews(
                         cursor,
                         {review["id"]: review for review in reviews},
+                    )
+                if code_review_report is not None:
+                    self._require_callback(
+                        self._upsert_code_review_reports,
+                        "code review report upsert",
+                    )
+                    self._upsert_code_review_reports(
+                        cursor,
+                        {code_review_report["id"]: code_review_report},
                     )
                 if graph_run is not None:
                     self.upsert_graph_runs(cursor, {graph_run["id"]: graph_run})
@@ -747,8 +771,9 @@ class TaskReadRepository:
                 cursor.execute(
                     f"""
                     SELECT t.id, t.brain_app_id, t.requirement_id, t.task_type, t.title,
-                           t.status, t.product_id, t.version_id, t.module_code,
-                           t.current_step, t.created_by, t.created_at, t.updated_at,
+                           t.status, t.product_id, t.version_id, t.collaboration_run_id,
+                           t.work_item_id, t.module_code, t.current_step, t.created_by,
+                           t.created_at, t.updated_at,
                            COALESCE(p.name, t.product_context->'product'->>'name'),
                            t.input_json
                     FROM ai_tasks t
@@ -762,26 +787,28 @@ class TaskReadRepository:
                 return [
                     {
                         "brain_app_id": row[1] or DEFAULT_BRAIN_APP_ID,
-                        "created_at": row[11].isoformat() if row[11] else None,
-                        "created_by": row[10],
-                        "current_step": row[9],
+                        "collaboration_run_id": row[8],
+                        "created_at": row[13].isoformat() if row[13] else None,
+                        "created_by": row[12],
+                        "current_step": row[11],
                         "id": row[0],
-                        "module_code": row[8],
+                        "module_code": row[10],
                         "product_id": row[6],
-                        "product_name": row[13],
+                        "product_name": row[15],
                         "requirement_id": row[2],
                         "status": row[5],
                         "task_type": row[3],
                         "title": (
                             code_inspection_remediation_title(
-                                row[14] if isinstance(row[14], dict) else {},
+                                row[16] if isinstance(row[16], dict) else {},
                                 fallback_title=row[4],
                             )
                             if row[3] == "code_inspection_remediation"
                             else row[4]
                         ),
-                        "updated_at": row[12].isoformat() if row[12] else None,
+                        "updated_at": row[14].isoformat() if row[14] else None,
                         "version_id": row[7],
+                        "work_item_id": row[9],
                     }
                     for row in cursor.fetchall()
                 ]
@@ -790,7 +817,7 @@ class TaskReadRepository:
         cursor.execute(
             """
             SELECT id, brain_app_id, requirement_id, task_type, title, status,
-                   product_id, version_id,
+                   product_id, version_id, collaboration_run_id, work_item_id,
                    module_code, requirement_snapshot, product_context, input_json, output_json,
                    current_step, error_code, error_message, created_by, created_at, updated_at
             FROM ai_tasks
@@ -801,35 +828,79 @@ class TaskReadRepository:
         for row in cursor.fetchall():
             task = {
                 "brain_app_id": row[1] or DEFAULT_BRAIN_APP_ID,
-                "created_at": row[17].isoformat() if row[17] else None,
-                "created_by": row[16],
-                "current_step": row[13],
-                "error_code": row[14],
-                "error_message": row[15],
+                "collaboration_run_id": row[8],
+                "created_at": row[19].isoformat() if row[19] else None,
+                "created_by": row[18],
+                "current_step": row[15],
+                "error_code": row[16],
+                "error_message": row[17],
                 "graph_run_ids": [],
                 "id": row[0],
-                "input_json": dict(row[11] or {}),
-                "module_code": row[8],
-                "output_json": row[12],
-                "product_context": dict(row[10] or {}),
+                "input_json": dict(row[13] or {}),
+                "module_code": row[10],
+                "output_json": row[14],
+                "product_context": dict(row[12] or {}),
                 "product_id": row[6],
                 "requirement_id": row[2],
-                "requirement_snapshot": row[9],
+                "requirement_snapshot": row[11],
                 "review_ids": [],
                 "status": row[5],
                 "task_type": row[3],
                 "title": row[4],
-                "updated_at": row[18].isoformat() if row[18] else None,
+                "updated_at": row[20].isoformat() if row[20] else None,
                 "version_id": row[7],
+                "work_item_id": row[9],
             }
             ai_tasks[row[0]] = task
         return ai_tasks
+
+    def _hydrate_task_runtime_links(
+        self,
+        cursor,
+        ai_tasks: dict[str, dict[str, Any]],
+    ) -> None:
+        """Derive workflow links from their database-owned source records."""
+        if not ai_tasks:
+            return
+
+        task_ids = list(ai_tasks)
+        cursor.execute(
+            """
+            SELECT ai_task_id, id
+            FROM human_reviews
+            WHERE ai_task_id = ANY(%s)
+            ORDER BY created_at, id
+            """,
+            (task_ids,),
+        )
+        for task_id, review_id in cursor.fetchall():
+            task = ai_tasks.get(task_id)
+            if task is not None:
+                task["review_ids"].append(review_id)
+
+        cursor.execute(
+            """
+            SELECT ai_task_id, id, checkpoint_id
+            FROM graph_runs
+            WHERE ai_task_id = ANY(%s)
+            ORDER BY started_at, id
+            """,
+            (task_ids,),
+        )
+        for task_id, graph_run_id, checkpoint_id in cursor.fetchall():
+            task = ai_tasks.get(task_id)
+            if task is None:
+                continue
+            task["graph_run_ids"].append(graph_run_id)
+            if checkpoint_id:
+                task["checkpoint_id"] = checkpoint_id
 
     def _load_graph_runs(self, cursor) -> dict[str, dict[str, Any]]:
         cursor.execute(
             """
             SELECT id, ai_task_id, task_type, status, current_step, checkpoint_id,
-                   runtime, node_path, state_snapshot, started_at, completed_at,
+                   runtime, node_path, state_snapshot, subject_type, subject_id,
+                   thread_id, graph_definition, graph_version, started_at, completed_at,
                    created_at, updated_at
             FROM graph_runs
             ORDER BY started_at, id
@@ -839,17 +910,22 @@ class TaskReadRepository:
             row[0]: {
                 "ai_task_id": row[1],
                 "checkpoint_id": row[5],
-                "completed_at": row[10].isoformat() if row[10] else None,
-                "created_at": row[11].isoformat() if row[11] else None,
+                "completed_at": row[15].isoformat() if row[15] else None,
+                "created_at": row[16].isoformat() if row[16] else None,
                 "current_step": row[4],
                 "id": row[0],
                 "node_path": list(row[7] or []),
                 "runtime": row[6],
-                "started_at": row[9].isoformat() if row[9] else None,
+                "subject_type": row[9],
+                "subject_id": row[10],
+                "thread_id": row[11],
+                "graph_definition": row[12],
+                "graph_version": row[13],
+                "started_at": row[14].isoformat() if row[14] else None,
                 "state_snapshot": dict(row[8] or {}),
                 "status": row[3],
                 "task_type": row[2],
-                "updated_at": row[12].isoformat() if row[12] else None,
+                "updated_at": row[17].isoformat() if row[17] else None,
             }
             for row in cursor.fetchall()
         }
@@ -858,6 +934,7 @@ class TaskReadRepository:
         cursor.execute(
             """
             SELECT id, graph_run_id, ai_task_id, current_step, state_snapshot,
+                   subject_type, subject_id, thread_id, graph_definition, graph_version,
                    created_at, updated_at
             FROM graph_checkpoints
             ORDER BY created_at, id
@@ -866,12 +943,17 @@ class TaskReadRepository:
         return {
             row[0]: {
                 "ai_task_id": row[2],
-                "created_at": row[5].isoformat() if row[5] else None,
+                "created_at": row[10].isoformat() if row[10] else None,
                 "current_step": row[3],
                 "graph_run_id": row[1],
                 "id": row[0],
                 "state_snapshot": dict(row[4] or {}),
-                "updated_at": row[6].isoformat() if row[6] else None,
+                "subject_type": row[5],
+                "subject_id": row[6],
+                "thread_id": row[7],
+                "graph_definition": row[8],
+                "graph_version": row[9],
+                "updated_at": row[11].isoformat() if row[11] else None,
             }
             for row in cursor.fetchall()
         }
@@ -1001,7 +1083,7 @@ class TaskReadRepository:
                 cursor.execute(
                     f"""
                     SELECT r.id, r.ai_task_id, r.stage, r.status, r.content, r.version,
-                           r.created_at, r.updated_at
+                           r.created_at, r.updated_at, t.output_json
                     FROM human_reviews r
                     JOIN ai_tasks t ON t.id = r.ai_task_id
                     {where_clause}
@@ -1020,6 +1102,7 @@ class TaskReadRepository:
                         "status": row[3],
                         "updated_at": row[7].isoformat() if row[7] else None,
                         "version": row[5],
+                        "_task_output_json": row[8],
                     }
                     for row in cursor.fetchall()
                 ]

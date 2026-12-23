@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app, settings
 from app.services.object_storage import object_storage
-from tests.test_rd_task_executor_policies import create_codex_runner
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -80,10 +80,7 @@ def test_bug_management_creates_filters_and_updates_state_machine():
     assert filtered["items"][0]["version_name"] == "v1 MVP"
 
     other_version_bugs = client.get(
-        (
-            f"/api/bugs?product_id={context['product_id']}"
-            f"&version_id={other_version['id']}"
-        ),
+        (f"/api/bugs?product_id={context['product_id']}&version_id={other_version['id']}"),
         headers=headers,
     ).json()["data"]
     assert other_version_bugs["items"] == []
@@ -158,10 +155,13 @@ def test_bug_image_upload_stores_image_in_object_storage(tmp_path, monkeypatch):
     assert image["size_bytes"] == len(content)
     assert image["source"] == "file_picker"
     assert image["object_key"].startswith("bugs/evidence/")
-    assert object_storage().get_bytes(
-        bucket=image["bucket"],
-        object_key=image["object_key"],
-    ) == content
+    assert (
+        object_storage().get_bytes(
+            bucket=image["bucket"],
+            object_key=image["object_key"],
+        )
+        == content
+    )
 
     preview = client.get(
         "/api/bugs/images/preview",
@@ -332,81 +332,36 @@ def test_bug_batch_update_rejects_null_only_update_fields():
     assert response.json()["detail"]["code"] == "VALIDATION_ERROR"
 
 
-def test_bug_can_promote_to_ai_task_and_queue_rd_executor():
+def test_bug_promotion_creates_requirement_for_assessment():
     headers = auth_headers()
     context = create_product_context(headers)
-    runner = create_codex_runner(headers)
-    policy_response = client.post(
-        "/api/delivery/rd-task-executor-policies",
-        json={
-            "executor_type": "codex",
-            "instruction_template": (
-                "修复 Bug {{bug_id}} / {{bug_title}}，任务 {{task_id}}，产品 {{product_id}}。"
-            ),
-            "name": "Bug 修复走 Codex",
-            "output_contract": {"summary": "string"},
-            "priority": 10,
-            "product_id": context["product_id"],
-            "runner_id": runner["id"],
-            "status": "active",
-            "task_type": "bug_fix",
-            "timeout_seconds": 600,
-            "workspace_root": "/Users/zeek/source/e-ai-brain",
-        },
-        headers=headers,
-    )
-    assert policy_response.status_code == 200
     bug = create_bug(
         headers,
         context,
         assignee="rd_owner@example.com",
         reproduce_steps=["进入知识检索", "使用 viewer 查询受限内容"],
         source="manual_test",
-        title="权限过滤 Bug 需要自动修复",
+        title="权限过滤 Bug 需要评估",
     )
 
-    promoted = client.post(
-        f"/api/bugs/{bug['id']}/promote-ai-task",
-        json={"auto_start": True},
-        headers=headers,
-    )
+    promoted = client.post(f"/api/bugs/{bug['id']}/promote-ai-task", headers=headers)
 
     assert promoted.status_code == 200
     data = promoted.json()["data"]
-    assert data["task"]["task_type"] == "bug_fix"
-    assert data["task"]["status"] == "running"
-    assert data["task"]["current_step"] == "waiting_ai_executor"
-    assert data["task"]["input_json"]["bug"]["id"] == bug["id"]
-    assert data["task"]["input_json"]["bug"]["reproduce_steps"] == [
-        "进入知识检索",
-        "使用 viewer 查询受限内容",
-    ]
-    assert data["start"]["executor_task_id"].startswith("ai_executor_task_")
-    assert data["start"]["runner_id"] == runner["id"]
-
-    detail = client.get(f"/api/ai-tasks/{data['task']['id']}", headers=headers).json()["data"]
-    assert detail["task_type"] == "bug_fix"
-    assert detail["status"] == "running"
-    assert detail["input"]["bug"]["id"] == bug["id"]
+    requirement_id = data["requirement_id"]
+    assert data["assessment_url"] == f"/api/requirements/{requirement_id}/assessments"
+    requirement = client.get(f"/api/requirements/{requirement_id}", headers=headers).json()["data"]
+    assert requirement["source_object_type"] == "bug"
+    assert requirement["source_object_id"] == bug["id"]
+    assert requirement["status"] == "submitted"
+    assert app.state.store.ai_tasks == {}
 
     updated_bug = client.get(
         f"/api/bugs?product_id={context['product_id']}&title=权限过滤",
         headers=headers,
     ).json()["data"]["items"][0]
-    assert updated_bug["evidence"]["ai_task_automation"]["latest_task_id"] == data["task"]["id"]
-    assert updated_bug["evidence"]["ai_task_automation"]["latest_task_status"] == "running"
-    assert updated_bug["evidence"]["ai_task_automation"]["task_ids"] == [data["task"]["id"]]
-
-    claimed = client.post(
-        "/api/system/ai-executor-tasks/claim",
-        json={"executor_type": "codex", "runner_id": runner["id"]},
-        headers={"X-Runner-Token": "runner-secret"},
-    )
-    assert claimed.status_code == 200
-    claimed_task = claimed.json()["data"]["task"]
-    assert claimed_task["ai_task_id"] == data["task"]["id"]
-    assert claimed_task["input_payload"]["bug"]["id"] == bug["id"]
-    assert "修复 Bug" in claimed_task["instruction"]
+    assert updated_bug["requirement_id"] == requirement_id
+    assert updated_bug["evidence"]["rd_requirement_adapter"]["requirement_id"] == requirement_id
 
 
 def test_bug_management_rejects_invalid_context_state_and_roles():
@@ -464,17 +419,17 @@ def test_viewer_can_read_bugs_but_cannot_mutate_bug_management():
     bug = create_bug(headers, context, source="manual_test")
     unique = uuid4().hex[:8]
     viewer_username = f"viewer-bug-{unique}@example.com"
-    viewer_password = "viewer123"
+    viewer_password = "Viewer@123"
     viewer_user = client.post(
         "/api/users",
         json={
             "display_name": "Viewer Bug Read",
-            "password": viewer_password,
             "roles": ["viewer"],
             "username": viewer_username,
         },
         headers=headers,
     ).json()["data"]
+    complete_password_setup(client, viewer_user["id"], viewer_password)
     scope_response = client.put(
         f"/api/users/{viewer_user['id']}/scopes",
         json={
@@ -533,3 +488,49 @@ def test_viewer_can_read_bugs_but_cannot_mutate_bug_management():
         assert denied_delete.json()["detail"]["code"] == "FORBIDDEN"
     finally:
         client.delete(f"/api/users/{viewer_user['id']}", headers=headers)
+
+
+def test_bug_assignee_candidates_returns_active_system_accounts_only():
+    headers = auth_headers()
+    inactive_user = app.state.user_repository.create_user(
+        display_name="已停用处理人",
+        password="disabled-account-password",
+        roles=["viewer"],
+        status="inactive",
+        username="bug-assignee-inactive@example.com",
+    )
+
+    response = client.get("/api/bugs/assignee-candidates", headers=headers)
+    assert response.status_code == 200
+    items = response.json()["data"]["items"]
+    assert response.json()["data"]["total"] == len(items)
+    assert any(item["id"] == "user_admin" for item in items)
+    assert all(set(item) == {"display_name", "id", "username"} for item in items)
+    assert all(item["id"] != inactive_user["id"] for item in items)
+    assert items == sorted(
+        items,
+        key=lambda item: (item["display_name"].lower(), item["username"].lower(), item["id"]),
+    )
+
+
+def test_bug_list_filters_by_assignee_and_created_by():
+    headers = auth_headers()
+    context = create_product_context(headers)
+    first = create_bug(headers, context, assignee="user_tester", title="已分派给测试")
+    second = create_bug(headers, context, assignee="user_admin", title="已分派给管理员")
+
+    by_assignee = client.get("/api/bugs?assignee=user_tester", headers=headers).json()["data"]
+    assert [item["id"] for item in by_assignee["items"]] == [first["id"]]
+
+    by_created_by = client.get("/api/bugs?created_by=user_admin", headers=headers).json()["data"]
+    assert {item["id"] for item in by_created_by["items"]} == {first["id"], second["id"]}
+
+    combined = client.get(
+        "/api/bugs?assignee=user_tester&created_by=user_admin",
+        headers=headers,
+    ).json()["data"]
+    assert [item["id"] for item in combined["items"]] == [first["id"]]
+
+    unmatched = client.get("/api/bugs?created_by=user_nonexistent", headers=headers).json()["data"]
+    assert unmatched["total"] == 0
+    assert unmatched["items"] == []

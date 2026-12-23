@@ -1,4 +1,4 @@
-import type { ProColumns } from '@ant-design/pro-components';
+import { PageContainer, type ProColumns } from '@ant-design/pro-components';
 import {
   Alert,
   Button,
@@ -8,10 +8,12 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
   Typography,
   message,
@@ -20,7 +22,15 @@ import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ManagementListPage, StatusTag } from '../../components/ManagementListPage';
+import {
+  SCOPE_TYPE_COLORS,
+  SCOPE_TYPE_LABELS,
+  renderDiagnosticReasons,
+  renderRoleRiskPrecheck,
+  renderUserMenuPreview,
+} from './roleRiskAndPreview';
 import type { ManagementListQuery } from '../../components/ManagementListPage';
+import { navigateTo } from '../../utils/navigation';
 import {
   formatRemoteRowsError,
   normalizeRemoteRowsError,
@@ -29,6 +39,7 @@ import {
 import {
   copySystemRole,
   createSystemRole,
+  deleteSystemRole,
   fetchSystemPermissionMatrix,
   fetchSystemPermissionDiagnostics,
   fetchSystemRoleRiskPrecheck,
@@ -54,6 +65,7 @@ import {
 } from '../../services/aiBrain';
 
 type RoleManagementRow = SystemRoleRecord & {
+  active_user_count: number;
   assignableText: string;
   businessRoleText: string;
   categoryText: string;
@@ -86,6 +98,12 @@ type GrantModal =
   | { role: RoleManagementRow; type: 'grants' | 'scopes' }
   | undefined;
 
+type RolePageTab = 'definitions' | 'preview' | 'diagnostics';
+
+function initialRolePageTab(): RolePageTab {
+  const tab = new URLSearchParams(globalThis.location?.search ?? '').get('tab');
+  return tab === 'preview' || tab === 'diagnostics' ? tab : 'definitions';
+}
 const CATEGORY_LABELS: Record<string, string> = {
   delivery: '交付角色',
   knowledge: '知识角色',
@@ -102,21 +120,6 @@ const roleSortFieldMap: Record<string, string> = {
 };
 
 const { Paragraph, Text } = Typography;
-
-const SCOPE_TYPE_LABELS: Record<string, string> = {
-  department: '部门',
-  global: '全局',
-  knowledge_space: '知识空间',
-  product: '产品',
-  review_assignment: '评审任务',
-};
-const SCOPE_TYPE_COLORS: Record<string, string> = {
-  department: 'cyan',
-  global: 'purple',
-  knowledge_space: 'geekblue',
-  product: 'blue',
-  review_assignment: 'gold',
-};
 const ACCESS_LEVEL_LABELS: Record<string, string> = {
   admin: '管理',
   read: '读取',
@@ -428,19 +431,6 @@ function diagnosticStatusColor(status: string) {
   return status === 'allowed' ? 'green' : 'red';
 }
 
-function renderDiagnosticReasons(reasons: string[]) {
-  if (!reasons.length) {
-    return <Text type="secondary">-</Text>;
-  }
-  return (
-    <Space size={[4, 4]} wrap>
-      {reasons.map((reason) => (
-        <Tag key={reason}>{reason}</Tag>
-      ))}
-    </Space>
-  );
-}
-
 function diagnosticCheckColumns(): ColumnsType<UserPermissionDiagnosticCheck> {
   return [
     {
@@ -482,231 +472,20 @@ function diagnosticCheckColumns(): ColumnsType<UserPermissionDiagnosticCheck> {
   ];
 }
 
-function roleRiskStatusLabel(status: string) {
-  if (status === 'pass') {
-    return '可保存';
-  }
-  if (status === 'blocked') {
-    return '阻断保存';
-  }
-  return '需关注';
-}
-
-function roleRiskStatusColor(status: string) {
-  if (status === 'pass') {
-    return 'success';
-  }
-  if (status === 'blocked') {
-    return 'error';
-  }
-  return 'warning';
-}
-
-function roleRiskTagColor(status: string) {
-  if (status === 'pass') {
-    return 'green';
-  }
-  if (status === 'blocked') {
-    return 'red';
-  }
-  return 'gold';
-}
-
-function renderScopeAccessCounts(counts: Record<string, Record<string, number>>) {
-  const entries = Object.entries(counts);
-  if (!entries.length) {
-    return <Text type="secondary">未配置 scope</Text>;
-  }
-  return (
-    <Space size={[4, 4]} wrap>
-      {entries.map(([scopeType, accessCounts]) => (
-        <Tag color={SCOPE_TYPE_COLORS[scopeType] ?? 'default'} key={scopeType}>
-          {SCOPE_TYPE_LABELS[scopeType] ?? scopeType} · 读 {accessCounts.read ?? 0} / 写{' '}
-          {accessCounts.write ?? 0} / 管 {accessCounts.admin ?? 0}
-        </Tag>
-      ))}
-    </Space>
-  );
-}
-
-function renderUserMenuPreview(preview: UserMenuPreview | undefined) {
-  if (!preview) {
-    return null;
-  }
-  const blockedMenuColumns: ColumnsType<UserMenuPreview['blocked_menus'][number]> = [
-    {
-      dataIndex: 'name',
-      render: (_, row) => (
-        <Space orientation="vertical" size={2}>
-          <Text strong>{row.name || row.code}</Text>
-          <Text type="secondary">{row.path || row.code}</Text>
-        </Space>
-      ),
-      title: '阻断入口',
-      width: 220,
-    },
-    {
-      dataIndex: 'message',
-      render: (_, row) => (
-        <Space orientation="vertical" size={4}>
-          <Text>{row.message}</Text>
-          {row.missing_permission_codes?.length ? (
-            <Text type="secondary">缺少权限点：{row.missing_permission_codes.join('、')}</Text>
-          ) : null}
-        </Space>
-      ),
-      title: '原因',
-    },
-  ];
-  return (
-    <div className="role-user-menu-preview">
-      <Space size={[8, 8]} wrap>
-        <Tag color="cyan">可见菜单 {preview.summary.visible_menu_count}</Tag>
-        <Tag color="blue">授权菜单 {preview.summary.granted_menu_count}</Tag>
-        <Tag color={preview.summary.blocked_menu_count ? 'red' : 'green'}>
-          阻断菜单 {preview.summary.blocked_menu_count}
-        </Tag>
-        <Tag>{preview.scope_summary || '未配置数据范围'}</Tag>
-      </Space>
-      <Descriptions bordered column={2} size="small">
-        <Descriptions.Item label="用户" span={2}>
-          {preview.user.display_name || preview.user.username || preview.user.id}
-        </Descriptions.Item>
-        <Descriptions.Item label="角色" span={2}>
-          {renderDiagnosticReasons(preview.effective.role_codes)}
-        </Descriptions.Item>
-        <Descriptions.Item label="可见入口" span={2}>
-          {preview.visible_menus.length ? (
-            <Space size={[4, 4]} wrap>
-              {preview.visible_menus.slice(0, 12).map((menu) => (
-                <Tag color="cyan" key={menu.code}>
-                  {menu.name || menu.code}
-                </Tag>
-              ))}
-              {preview.visible_menus.length > 12 ? <Tag>+{preview.visible_menus.length - 12}</Tag> : null}
-            </Space>
-          ) : (
-            <Text type="secondary">暂无可见入口</Text>
-          )}
-        </Descriptions.Item>
-      </Descriptions>
-      {preview.blocked_menus.length ? (
-        <Table<UserMenuPreview['blocked_menus'][number]>
-          columns={blockedMenuColumns}
-          dataSource={preview.blocked_menus}
-          pagination={false}
-          rowKey="code"
-          scroll={{ x: 720 }}
-          size="small"
-          tableLayout="fixed"
-        />
-      ) : (
-        <StatusTag color="green" label="菜单视角无阻断" />
-      )}
-    </div>
-  );
-}
-
-function renderRoleRiskPrecheck(result: RoleRiskPrecheck | undefined) {
-  if (!result) {
-    return (
-      <Alert
-        title="保存前可先运行风险预检"
-        description="预检会检查菜单权限缺口、数据范围覆盖和高风险权限，避免菜单能点但接口 Forbidden。"
-        showIcon
-        type="info"
-      />
-    );
-  }
-  const riskColumns: ColumnsType<RoleRiskPrecheck['risks'][number]> = [
-    {
-      dataIndex: 'code',
-      render: (_, row) => (
-        <Space orientation="vertical" size={2}>
-          <Tag color={row.severity === 'blocked' ? 'red' : row.severity === 'risk' ? 'red' : 'gold'}>
-            {row.severity}
-          </Tag>
-          <Text type="secondary">{row.code}</Text>
-        </Space>
-      ),
-      title: '风险',
-      width: 150,
-    },
-    {
-      dataIndex: 'message',
-      render: (_, row) => (
-        <Space orientation="vertical" size={4}>
-          <Text>{row.message}</Text>
-          {row.permission_codes?.length ? (
-            <Text type="secondary">涉及权限：{row.permission_codes.join('、')}</Text>
-          ) : null}
-        </Space>
-      ),
-      title: '说明',
-    },
-  ];
-  return (
-    <div className="role-risk-precheck-result">
-      <Alert
-        title={`风险预检：${roleRiskStatusLabel(result.decision.status)}`}
-        description={`候选配置包含 ${result.decision.risk_count} 个风险项；${
-          result.decision.can_save ? '允许保存，但建议确认提示项。' : '存在阻断项，请按修复建议处理后再保存。'
-        }`}
-        showIcon
-        type={roleRiskStatusColor(result.decision.status)}
-      />
-      <Space size={[8, 8]} wrap>
-        <Tag color={roleRiskTagColor(result.decision.status)}>{roleRiskStatusLabel(result.decision.status)}</Tag>
-        <Tag color="cyan">候选菜单 {result.candidate.menu_count}</Tag>
-        <Tag color="blue">候选权限 {result.candidate.permission_count}</Tag>
-        <Tag color={result.candidate.scope_count ? 'purple' : 'gold'}>候选范围 {result.candidate.scope_count}</Tag>
-        {result.candidate.high_risk_permission_count ? (
-          <Tag color="red">高风险权限 {result.candidate.high_risk_permission_count}</Tag>
-        ) : null}
-      </Space>
-      <Descriptions bordered column={1} size="small">
-        <Descriptions.Item label="当前 scope">{renderScopeAccessCounts(result.scope_comparison.current)}</Descriptions.Item>
-        <Descriptions.Item label="候选 scope">{renderScopeAccessCounts(result.scope_comparison.candidate)}</Descriptions.Item>
-        <Descriptions.Item label="自动修复建议">
-          {result.auto_fix_suggestions.length ? (
-            <Space orientation="vertical" size={4}>
-              {result.auto_fix_suggestions.map((suggestion) => (
-                <Text key={`${suggestion.action}:${suggestion.description}`}>
-                  {suggestion.description}
-                  {suggestion.permission_codes?.length ? `（${suggestion.permission_codes.join('、')}）` : ''}
-                </Text>
-              ))}
-            </Space>
-          ) : (
-            <Text type="secondary">暂无修复建议</Text>
-          )}
-        </Descriptions.Item>
-      </Descriptions>
-      {result.risks.length ? (
-        <Table<RoleRiskPrecheck['risks'][number]>
-          columns={riskColumns}
-          dataSource={result.risks}
-          pagination={false}
-          rowKey={(row) => `${row.code}:${row.message}`}
-          scroll={{ x: 640 }}
-          size="small"
-          tableLayout="fixed"
-        />
-      ) : null}
-    </div>
-  );
-}
-
 function buildColumns({
   configureGrant,
   copyRole,
+  deleteRole,
   editRole,
+  manageRoleUsers,
   openDetail,
   toggleStatus,
 }: {
   configureGrant: (row: RoleManagementRow, type: 'grants' | 'scopes') => void;
   copyRole: (row: RoleManagementRow) => void;
+  deleteRole: (row: RoleManagementRow) => void;
   editRole: (row: RoleManagementRow) => void;
+  manageRoleUsers: (row: RoleManagementRow) => void;
   openDetail: (row: RoleManagementRow) => void;
   toggleStatus: (row: RoleManagementRow) => void;
 }): ProColumns<RoleManagementRow>[] {
@@ -771,7 +550,7 @@ function buildColumns({
       fixed: 'right',
       title: '操作',
       valueType: 'option',
-      width: 280,
+      width: 400,
       render: (_, row) => (
         <Space size={0} wrap>
           <Button onClick={() => openDetail(row)} type="link">
@@ -789,9 +568,22 @@ function buildColumns({
           <Button onClick={() => configureGrant(row, 'scopes')} type="link">
             范围
           </Button>
+          <Button onClick={() => manageRoleUsers(row)} type="link">
+            {row.active_user_count > 0 ? `分配用户 (${row.active_user_count})` : '分配用户'}
+          </Button>
           <Button disabled={row.is_system && row.status === 'active'} onClick={() => toggleStatus(row)} type="link">
             {row.status === 'active' ? '停用' : '启用'}
           </Button>
+          <Popconfirm
+            disabled={row.is_system}
+            okText="删除"
+            onConfirm={() => deleteRole(row)}
+            title={`确认删除角色「${row.name}」？仅未被用户占用的自定义角色可删除。`}
+          >
+            <Button danger disabled={row.is_system} type="link">
+              删除
+            </Button>
+          </Popconfirm>
         </Space>
       ),
     },
@@ -801,6 +593,7 @@ function buildColumns({
 function mapRoleRow(role: SystemRoleRecord): RoleManagementRow {
   return {
     ...role,
+    active_user_count: role.active_user_count ?? 0,
     assignableText: role.is_assignable ? '可分配' : '不可分配',
     businessRoleText: role.business_roles.join(', '),
     categoryText: CATEGORY_LABELS[role.category] ?? role.category,
@@ -869,6 +662,7 @@ function getMenuPermissionCodes(menu: MenuResourceRecord, permissions: Permissio
 }
 
 export default function RolesPage() {
+  const [activeTab, setActiveTab] = useState<RolePageTab>(initialRolePageTab);
   const [detailRole, setDetailRole] = useState<RoleManagementRow>();
   const [editingRole, setEditingRole] = useState<RoleManagementRow>();
   const [grantModal, setGrantModal] = useState<GrantModal>();
@@ -1180,16 +974,37 @@ export default function RolesPage() {
     },
     [loadPolicyMatrix, reload],
   );
+  const deleteRole = useCallback(
+    async (row: RoleManagementRow) => {
+      setSubmitting(true);
+      try {
+        await deleteSystemRole(row.id);
+        message.success('角色已删除');
+        await reload();
+        await loadPolicyMatrix();
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : '角色删除失败');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [loadPolicyMatrix, reload],
+  );
+  const manageRoleUsers = useCallback((row: RoleManagementRow) => {
+    navigateTo(`/system/roles/${encodeURIComponent(row.id)}/users`);
+  }, []);
   const columns = useMemo(
     () =>
       buildColumns({
         configureGrant: openGrantModal,
         copyRole,
+        deleteRole,
         editRole: openEditRole,
+        manageRoleUsers,
         openDetail: setDetailRole,
         toggleStatus: toggleRoleStatus,
       }),
-    [copyRole, openEditRole, openGrantModal, toggleRoleStatus],
+    [copyRole, deleteRole, manageRoleUsers, openEditRole, openGrantModal, toggleRoleStatus],
   );
   const policyMatrixColumns = useMemo(() => matrixColumns(), []);
   const permissionDiagnosticColumns = useMemo(() => diagnosticCheckColumns(), []);
@@ -1495,58 +1310,73 @@ export default function RolesPage() {
     [grantForm, selectedGrantMenuCodes, selectedGrantPermissionCodes],
   );
 
+  const roleDefinitionTab = (
+    <ManagementListPage<RoleManagementRow>
+      breadcrumbGroup="系统管理"
+      columns={columns}
+      dataSource={listState.rows}
+      embedded
+      viewStorageKey="system.roles"
+      filters={[
+        { label: '角色', name: 'roleLabel', type: 'text' },
+        { label: '分类', name: 'category', options: CATEGORY_OPTIONS, type: 'select' },
+        { label: '业务角色', name: 'businessRoleText', type: 'text' },
+        { label: '可见入口', name: 'menuScopeText', type: 'text' },
+        { label: '权限点', name: 'permissionText', type: 'text' },
+        { label: '状态', name: 'status', type: 'select', options: [
+          { label: '启用', value: 'active' },
+          { label: '停用', value: 'inactive' },
+        ] },
+      ]}
+      loading={listState.status === 'loading'}
+      notice={formatRemoteRowsError(listState.error)}
+      onPrimaryAction={openCreateRole}
+      onReload={() => void reload()}
+      primaryAction="新增角色"
+      remote={{
+        onChange: setListQuery,
+        page: listState.page,
+        pageSize: listState.pageSize,
+        performance: listState.performance,
+        total: listState.total,
+      }}
+      rowKey="code"
+      tableLayout="fixed"
+      tableTitle="角色定义"
+      title="角色管理"
+    />
+  );
+  const roleManagementTabs = (
+    <Tabs
+      activeKey={activeTab}
+      onChange={(key) => setActiveTab(key as RolePageTab)}
+      items={[
+        { key: 'definitions', label: '角色定义', children: roleDefinitionTab },
+        {
+          key: 'preview',
+          label: '角色权限与范围预览',
+          children: (
+            <>
+              {roleAccessPreviewPanel}
+              {policyMatrixPanel}
+            </>
+          ),
+        },
+        { key: 'diagnostics', label: '用户权限诊断', children: permissionDiagnosticPanel },
+      ]}
+    />
+  );
+
   return (
     <>
-      <ManagementListPage<RoleManagementRow>
-        breadcrumbGroup="系统管理"
-        columns={columns}
-        dataSource={listState.rows}
-        viewStorageKey="system.roles"
-        filters={[
-          { label: '角色', name: 'roleLabel', type: 'text' },
-          {
-            label: '分类',
-            name: 'category',
-            options: CATEGORY_OPTIONS,
-            type: 'select',
-          },
-          { label: '业务角色', name: 'businessRoleText', type: 'text' },
-          { label: '可见入口', name: 'menuScopeText', type: 'text' },
-          { label: '权限点', name: 'permissionText', type: 'text' },
-          {
-            label: '状态',
-            name: 'status',
-            options: [
-              { label: '启用', value: 'active' },
-              { label: '停用', value: 'inactive' },
-            ],
-            type: 'select',
-          },
-        ]}
-        loading={listState.status === 'loading'}
-        notice={formatRemoteRowsError(listState.error)}
-        onPrimaryAction={openCreateRole}
-        onReload={() => void reload()}
-        primaryAction="新增角色"
-        beforeTable={
-          <>
-            {permissionDiagnosticPanel}
-            {roleAccessPreviewPanel}
-            {policyMatrixPanel}
-          </>
-        }
-        remote={{
-          onChange: setListQuery,
-          page: listState.page,
-          pageSize: listState.pageSize,
-          performance: listState.performance,
-          total: listState.total,
+      <PageContainer
+        breadcrumb={{
+          items: [{ title: '系统管理' }, { title: '角色管理' }],
         }}
-        rowKey="code"
-        tableLayout="fixed"
-        tableTitle="角色定义"
-        title="角色管理"
-      />
+        title={false}
+      >
+        {roleManagementTabs}
+      </PageContainer>
       <Modal
         confirmLoading={submitting}
         destroyOnHidden

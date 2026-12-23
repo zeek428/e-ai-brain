@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any, Protocol
 
 from app.core.persistence_fields import (
@@ -78,6 +80,7 @@ __all__ = [
     "PendingAttributionRepository",
     "ProductConfigRepository",
     "RequirementRepository",
+    "RdCollaborationRepository",
     "SnapshotRepository",
     "UserFeedbackRepository",
     "UserUsageMetricRepository",
@@ -89,6 +92,429 @@ class SnapshotRepository(Protocol):
     def load(self) -> dict[str, Any] | None: ...
 
     def save(self, payload: dict[str, Any]) -> None: ...
+
+
+class RdCollaborationRepository(Protocol):
+    """Persistence boundary for requirement-driven R&D collaboration state."""
+
+    def get_rd_collaboration_upgrade_state(self, record_id: str) -> dict[str, Any] | None: ...
+    def update_rd_collaboration_upgrade_state(
+        self, *, expected_version: int, changes: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+    def get_rd_role_definition(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_role_definitions(
+        self, *, brain_app_id: str | None = None, status: str | None = None
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_ai_employee(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_ai_employees(
+        self, *, brain_app_id: str | None = None, status: str | None = None
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_executor_profile(self, record_id: str) -> dict[str, Any] | None: ...
+    def get_ai_executor_approval_request(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_executor_profiles(
+        self, *, brain_app_id: str | None = None, status: str | None = None
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_task_executor_policy(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_task_executor_policies(
+        self,
+        *,
+        product_id: str | None = None,
+        status: str | None = None,
+        task_type: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def list_rd_collaboration_task_executor_policies(
+        self,
+        *,
+        brain_app_id: str | None = None,
+        product_id: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_policy_role_binding(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_policy_role_bindings(self, policy_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_policy_snapshot(self, record_id: str) -> dict[str, Any] | None: ...
+    def get_rd_task_executor_policy_snapshot(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_policy_snapshots(self, policy_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_policy_snapshot_source(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_policy_snapshot_sources(self, snapshot_id: str) -> list[dict[str, Any]]: ...
+    def get_requirement_assessment(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_requirement_assessments(self, requirement_id: str) -> list[dict[str, Any]]: ...
+    def get_requirement_assessment_opinion(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_requirement_assessment_opinions(self, assessment_id: str) -> list[dict[str, Any]]: ...
+    def get_requirement_assessment_execution(self, record_id: str) -> dict[str, Any] | None: ...
+    def complete_ai_assessment_execution(
+        self,
+        *,
+        execution_id: str,
+        opinion: dict[str, Any],
+        runner_id: str | None = None,
+        model_invocation_id: str | None = None,
+    ) -> dict[str, Any]: ...
+    def get_rd_collaboration_run(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_collaboration_runs(
+        self,
+        *,
+        product_version_id: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def mark_rd_ready_for_release(
+        self, *, collaboration_run_id: str
+    ) -> dict[str, dict[str, Any]]: ...
+    def finalize_rd_ready_for_release_target(
+        self, *, collaboration_run_id: str
+    ) -> dict[str, dict[str, Any]]: ...
+    def enter_rd_policy_controlled_deployment(
+        self, *, collaboration_run_id: str, deployment_request_id: str
+    ) -> dict[str, dict[str, Any]]: ...
+    def project_rd_policy_controlled_deployment_result(
+        self,
+        *,
+        collaboration_run_id: str,
+        deployment_request_id: str,
+        result_status: str,
+    ) -> dict[str, dict[str, Any]]: ...
+    def create_rd_policy_controlled_deployment_dispatch_transaction(
+        self,
+        *,
+        audit_events: list[dict[str, Any]],
+        collaboration_run_id: str,
+        deployment: dict[str, Any],
+        outbox_event: dict[str, Any],
+        requirements: list[dict[str, Any]],
+        run: dict[str, Any],
+        steps: list[dict[str, Any]],
+    ) -> dict[str, dict[str, Any]]: ...
+    def get_rd_collaboration_run_requirement(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_collaboration_run_requirements(
+        self, collaboration_run_id: str
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_scope_change_request(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_scope_change_requests(
+        self,
+        *,
+        product_version_id: str | None = None,
+        source_run_id: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def list_rd_scope_change_request_operations(
+        self, scope_change_request_id: str
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_scope_change_request_operation(self, record_id: str) -> dict[str, Any] | None: ...
+    def get_rd_run_seat(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_run_seats(self, collaboration_run_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_role_session(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_role_sessions(self, collaboration_run_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_work_item(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_work_items(self, collaboration_run_id: str) -> list[dict[str, Any]]: ...
+    def list_rd_work_items_by_ids(
+        self, collaboration_run_id: str, work_item_ids: list[str]
+    ) -> list[dict[str, Any]]: ...
+    def list_due_rd_work_items(
+        self,
+        collaboration_run_id: str,
+        *,
+        limit: int | None = None,
+        after: tuple[datetime | None, int, str] | None = None,
+        due_at: datetime | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def reserve_due_rd_dispatch_candidates(
+        self, *, limit: int, due_at: datetime | None = None
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_work_item_dependency(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_work_item_dependencies(self, collaboration_run_id: str) -> list[dict[str, Any]]: ...
+    def list_rd_work_item_dependencies_for_successors(
+        self, collaboration_run_id: str, successor_work_item_ids: list[str]
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_work_item_attempt(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_work_item_attempts(self, work_item_id: str) -> list[dict[str, Any]]: ...
+    def get_decision_request(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_decision_requests(
+        self, *, subject_type: str, subject_id: str
+    ) -> list[dict[str, Any]]: ...
+    def get_rd_collaboration_event(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_rd_collaboration_events(self, collaboration_run_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_command_idempotency_record(self, record_id: str) -> dict[str, Any] | None: ...
+    def get_valid_claim_replay_secret(self, command_record_id: str) -> dict[str, Any] | None: ...
+    def get_role_feedback_record(self, record_id: str) -> dict[str, Any] | None: ...
+    def list_role_feedback_records(self, collaboration_run_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_role_experience_record(self, record_id: str) -> dict[str, Any] | None: ...
+    def get_rd_role_experience_record_scoped(
+        self,
+        record_id: str,
+        *,
+        product_scope_ids: list[str] | None,
+        brain_app_ids: list[str] | None,
+    ) -> dict[str, Any] | None: ...
+    def list_rd_role_experience_records(self, experience_key: str) -> list[dict[str, Any]]: ...
+    def list_rd_role_experience_records_page(
+        self,
+        *,
+        filters: dict[str, Any],
+        product_scope_ids: list[str] | None,
+        page: int,
+        page_size: int,
+        brain_app_ids: list[str] | None = None,
+    ) -> tuple[list[dict[str, Any]], int]: ...
+    def list_rd_role_experience_sources(self, experience_id: str) -> list[dict[str, Any]]: ...
+    def get_rd_role_experience_source(self, record_id: str) -> dict[str, Any] | None: ...
+
+    def save_rd_role_definition_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_ai_employee_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_executor_profile_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_task_executor_policy_record(
+        self,
+        record: dict[str, Any],
+        *,
+        expected_policy_version: int | None = None,
+        audit_event: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+    def save_rd_policy_role_binding_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_task_executor_policy_role_binding_record(
+        self, record: dict[str, Any]
+    ) -> dict[str, Any]: ...
+    def freeze_base_policy_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]: ...
+    def derive_assessment_policy_snapshot(
+        self, *, base_snapshot_id: str, snapshot: dict[str, Any]
+    ) -> dict[str, Any]: ...
+    def save_assessment_bundle(
+        self,
+        *,
+        assessment: dict[str, Any],
+        opinions: list[dict[str, Any]],
+        snapshots: list[dict[str, Any]] | None = None,
+        executions: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]: ...
+    def merge_version_policy_snapshot_with_sources(
+        self, *, snapshot: dict[str, Any], sources: list[dict[str, Any]]
+    ) -> dict[str, Any]: ...
+    def create_collaboration_run_with_exact_scope(
+        self,
+        *,
+        run: dict[str, Any],
+        scope_rows: list[dict[str, Any]],
+        snapshot: dict[str, Any] | None = None,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]: ...
+    def restart_terminal_collaboration_run(
+        self,
+        *,
+        terminal_run_id: str,
+        run: dict[str, Any],
+        scope_rows: list[dict[str, Any]],
+    ) -> dict[str, Any]: ...
+    def assign_requirement_to_version_and_increment_scope(
+        self,
+        *,
+        requirement_id: str,
+        product_version_id: str,
+        expected_scope_version: int,
+    ) -> dict[str, Any]: ...
+    def create_scope_change_request(
+        self,
+        *,
+        request: dict[str, Any],
+        operations: list[dict[str, Any]],
+        decision_request: dict[str, Any],
+    ) -> dict[str, Any]: ...
+    def apply_scope_change_bundle(
+        self,
+        *,
+        scope_change_request_id: str,
+        decision: str,
+        decided_by: str,
+        expected_decision_version: int,
+        actor_role_codes: list[str] | None = None,
+        cancellation_outbox_events: list[dict[str, Any]] | None = None,
+        failure_injection: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]: ...
+    def claim_ready_work_item(
+        self,
+        work_item_id: str,
+        *,
+        lease_owner: str,
+        lease_seconds: int = 900,
+        expected_version: int | None = None,
+        attempt: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None: ...
+    def save_rd_run_seat_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_role_session_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_work_item_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_work_item_dependency_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_collaboration_event_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def record_rd_ready_for_release_evidence_bundle(
+        self,
+        *,
+        collaboration_run_id: str,
+        evidence: dict[str, Any],
+        finalize_ready_target: bool = False,
+    ) -> dict[str, dict[str, Any]]: ...
+    def save_decision_request_record(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_work_item_attempt_bundle(
+        self,
+        *,
+        work_item_id: str,
+        expected_statuses: list[str],
+        next_status: str,
+        attempt: dict[str, Any],
+        expected_version: int | None = None,
+        event: dict[str, Any] | None = None,
+        decision_request: dict[str, Any] | None = None,
+        task: dict[str, Any] | None = None,
+        audit_events: list[dict[str, Any]] | None = None,
+        failure_injection: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]: ...
+    def dispatch_work_item_execution_bundle(
+        self,
+        *,
+        work_item_id: str,
+        expected_version: int,
+        dispatch_due_at: datetime | None = None,
+        task: dict[str, Any],
+        requirement: dict[str, Any] | None,
+        runner_task: dict[str, Any],
+        context_manifest: dict[str, Any],
+        agent_loop_run: dict[str, Any] | None,
+        agent_loop_iterations: list[dict[str, Any]],
+        agent_budget_ledger: dict[str, Any] | None,
+        attempt: dict[str, Any],
+        event: dict[str, Any],
+        audit_events: list[dict[str, Any]],
+        runner_safety_approval_request: dict[str, Any] | None = None,
+        runner_safety_decision: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+    def fence_work_item_runner_result(
+        self,
+        *,
+        collaboration_run_id: str,
+        work_item_id: str,
+        attempt_id: str,
+        ai_task_id: str,
+        runner_task_id: str,
+        runner_status: str,
+        event: dict[str, Any],
+        audit_event: dict[str, Any],
+    ) -> dict[str, Any]: ...
+    def complete_work_item_coding_bundle(
+        self,
+        *,
+        collaboration_run_id: str,
+        work_item_id: str,
+        attempt_id: str,
+        ai_task: dict[str, Any],
+        coding_runner_task: dict[str, Any],
+        quality_gate_run: dict[str, Any],
+        quality_gate_checks: list[dict[str, Any]],
+        verifier_runner_task: dict[str, Any],
+        audit_events: list[dict[str, Any]],
+        fence_event: dict[str, Any],
+        fence_audit_event: dict[str, Any],
+    ) -> dict[str, Any]: ...
+    def cancel_work_item_bundle(
+        self,
+        *,
+        work_item_id: str,
+        expected_version: int,
+        high_risk: bool,
+        decision_request: dict[str, Any] | None = None,
+        event: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+    def resume_cancelled_work_item_bundle(
+        self,
+        *,
+        work_item_id: str,
+        expected_version: int,
+        event: dict[str, Any],
+        audit_event: dict[str, Any],
+    ) -> dict[str, Any]: ...
+    def execute_idempotent_rd_command(
+        self,
+        *,
+        command_type: str,
+        aggregate_type: str,
+        aggregate_id: str,
+        idempotency_key: str,
+        request_hash: str,
+        operation: Callable[[Any], dict[str, Any]],
+        command_record_id: str | None = None,
+        failure_injection: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]: ...
+    def save_and_scrub_claim_replay_secret(
+        self, *, secret: dict[str, Any] | None = None
+    ) -> dict[str, Any]: ...
+    def suspend_collaboration_run(
+        self,
+        *,
+        collaboration_run_id: str,
+        decision_request_id: str,
+        expected_version: int,
+    ) -> dict[str, Any]: ...
+    def apply_decision_bundle(
+        self,
+        *,
+        decision_request_id: str,
+        selected_option_code: str,
+        input_json: Any,
+        comment: str | None,
+        decided_by: str,
+        expected_version: int,
+        actor_role_codes: list[str] | None = None,
+    ) -> dict[str, Any]: ...
+    def answer_decision_request(
+        self,
+        *,
+        decision_request_id: str,
+        expected_version: int,
+        actor_id: str,
+        actor_role_codes: list[str],
+        actor_seat_ids: list[str],
+        answer_json: Any,
+        evidence_json: list[Any],
+        options_json: list[dict[str, Any]],
+        options_hash: str,
+    ) -> dict[str, Any]: ...
+    def expire_and_escalate_decision_request(
+        self,
+        *,
+        decision_request_id: str,
+        successor_request: dict[str, Any],
+        expiry_event: dict[str, Any],
+    ) -> dict[str, Any] | None: ...
+    def save_role_feedback_once(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def save_rd_role_experience_record(
+        self,
+        record: dict[str, Any],
+        *,
+        sources: list[dict[str, Any]],
+    ) -> dict[str, Any]: ...
+    def decide_role_experience(
+        self,
+        *,
+        experience_id: str,
+        decision: str,
+        expected_review_version: int,
+        reviewer_subject_type: str,
+        reviewer_subject_id: str,
+        reviewer_role_code: str | None,
+        reviewer_seat_id: str | None,
+        require_independent_reviewer: bool,
+    ) -> dict[str, Any]: ...
+    def decide_role_experience_command(
+        self,
+        *,
+        experience_id: str,
+        decision: str,
+        comment: str | None,
+        expected_review_version: int,
+        reviewer_subject_id: str,
+        reviewer_role_code: str | None,
+        reviewer_seat_id: str | None,
+        require_independent_reviewer: bool,
+        idempotency_key: str,
+        request_hash: str,
+        audit_event: dict[str, Any] | None,
+        reviewer_role_codes: list[str] | None = None,
+        reviewer_seat_ids: list[str] | None = None,
+    ) -> dict[str, Any]: ...
 
 
 class ProductConfigRepository(Protocol):
@@ -226,6 +652,11 @@ class BrainAppRepository(Protocol):
 class RequirementRepository(Protocol):
     def load_requirements(self) -> dict[str, Any] | None: ...
 
+    def get_open_requirement_by_source_adapter_key(
+        self,
+        source_adapter_key: str,
+    ) -> dict[str, Any] | None: ...
+
     def save_requirements(self, payload: dict[str, Any]) -> None: ...
 
     def save_requirement_record(
@@ -234,6 +665,13 @@ class RequirementRepository(Protocol):
         *,
         audit_event: dict[str, Any] | None = None,
     ) -> None: ...
+
+    def create_or_get_open_requirement_for_source(
+        self,
+        record: dict[str, Any],
+        *,
+        audit_event: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], bool]: ...
 
     def delete_requirement_record(
         self,
@@ -299,6 +737,7 @@ class AiTaskRepository(Protocol):
         graph_run: dict[str, Any] | None = None,
         checkpoint: dict[str, Any] | None = None,
         model_log: dict[str, Any] | None = None,
+        code_review_report: dict[str, Any] | None = None,
     ) -> None: ...
 
 
@@ -508,6 +947,8 @@ class BugRepository(Protocol):
     def count_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         severity: str | None = None,
@@ -521,6 +962,8 @@ class BugRepository(Protocol):
     def list_bug_summaries(
         self,
         *,
+        assignee: str | None = None,
+        created_by: str | None = None,
         module: str | None = None,
         product_id: str | None = None,
         severity: str | None = None,
@@ -787,6 +1230,8 @@ class ExecutionGovernanceRepository(Protocol):
         status: str | None = None,
     ) -> list[dict[str, Any]]: ...
 
+    def get_external_event_inbox(self, event_id: str) -> dict[str, Any] | None: ...
+
     def save_quality_gate_policy_record(
         self,
         record: dict[str, Any],
@@ -829,6 +1274,15 @@ class ExecutionGovernanceRepository(Protocol):
     def save_quality_gate_bundle_record(
         self,
         *,
+        audit_events: list[dict[str, Any]] | None,
+        checks: list[dict[str, Any]],
+        run: dict[str, Any],
+    ) -> None: ...
+
+    def save_quality_gate_completion_bundle_record(
+        self,
+        *,
+        acceptance_runs: list[dict[str, Any]],
         audit_events: list[dict[str, Any]] | None,
         checks: list[dict[str, Any]],
         run: dict[str, Any],

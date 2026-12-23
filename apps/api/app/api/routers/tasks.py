@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import CurrentUser, store
 from app.core.trace import envelope, get_trace_id
+from app.services.rd_requirement_entry_adapters import raise_legacy_rd_entrypoint_required
 from app.services.rd_task_executor_policies import (
     create_rd_task_executor_policy_response,
     delete_rd_task_executor_policy_response,
@@ -52,53 +53,48 @@ class AiTaskRequest(BaseModel):
 class RdTaskExecutorPolicyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    branch: str | None = None
-    autonomy_mode: str = "single_pass"
-    auto_merge_risk_threshold: str = "low"
-    code_change_review_mode: str = "manual_review"
-    cost_budget: float | None = None
-    executor_type: str
-    instruction_template: str
     name: str
-    max_duration_seconds: int = 3600
-    max_iterations: int = 1
-    output_contract: dict[str, Any] = Field(default_factory=dict)
-    priority: int = 100
+    brain_app_id: str = "rd_brain"
     product_id: str | None = None
-    quality_gate_policy_id: str | None = None
-    repository_id: str | None = None
-    runner_id: str | None = None
     status: str = "active"
-    task_type: str
-    timeout_seconds: int = 1800
-    token_budget: int | None = None
-    workspace_root: str = ""
+    matching_config: dict[str, Any] = Field(default_factory=dict)
+    assessment_config: dict[str, Any] = Field(default_factory=dict)
+    iteration_config: dict[str, Any] = Field(default_factory=dict)
+    delivery_target: str = "ready_for_release"
+    team_config: dict[str, Any] = Field(default_factory=dict)
+    autonomy_config: dict[str, Any] = Field(default_factory=dict)
+    quality_gate_config: dict[str, Any] = Field(default_factory=dict)
+    git_config: dict[str, Any] = Field(default_factory=dict)
+    experience_reuse_config: dict[str, Any] = Field(default_factory=dict)
+    deployment_config: dict[str, Any] = Field(default_factory=dict)
+    role_bindings: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RdTaskExecutorPolicyChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    brain_app_id: str | None = None
+    product_id: str | None = None
+    status: str | None = None
+    matching_config: dict[str, Any] | None = None
+    assessment_config: dict[str, Any] | None = None
+    iteration_config: dict[str, Any] | None = None
+    delivery_target: str | None = None
+    team_config: dict[str, Any] | None = None
+    autonomy_config: dict[str, Any] | None = None
+    quality_gate_config: dict[str, Any] | None = None
+    git_config: dict[str, Any] | None = None
+    experience_reuse_config: dict[str, Any] | None = None
+    deployment_config: dict[str, Any] | None = None
+    role_bindings: list[dict[str, Any]] | None = None
 
 
 class RdTaskExecutorPolicyPatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    branch: str | None = None
-    autonomy_mode: str | None = None
-    auto_merge_risk_threshold: str | None = None
-    code_change_review_mode: str | None = None
-    cost_budget: float | None = None
-    executor_type: str | None = None
-    instruction_template: str | None = None
-    name: str | None = None
-    max_duration_seconds: int | None = None
-    max_iterations: int | None = None
-    output_contract: dict[str, Any] | None = None
-    priority: int | None = None
-    product_id: str | None = None
-    quality_gate_policy_id: str | None = None
-    repository_id: str | None = None
-    runner_id: str | None = None
-    status: str | None = None
-    task_type: str | None = None
-    timeout_seconds: int | None = None
-    token_budget: int | None = None
-    workspace_root: str | None = None
+    expected_policy_version: int = Field(ge=1)
+    changes: RdTaskExecutorPolicyChanges
 
 
 class MoreInfoRequest(BaseModel):
@@ -255,8 +251,14 @@ def create_ai_task(
     payload: AiTaskRequest,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
+    current_store = store(request)
+    raise_legacy_rd_entrypoint_required(
+        current_store=current_store,
+        entrypoint="ai_tasks.create",
+        requirement_id=payload.requirement_id,
+    )
     result = create_ai_task_response(
-        current_store=store(request),
+        current_store=current_store,
         input_payload=payload.input,
         requirement_id=payload.requirement_id,
         task_type=payload.task_type,

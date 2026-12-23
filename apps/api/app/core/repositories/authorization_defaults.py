@@ -46,7 +46,7 @@ VALID_SCOPE_ACCESS_LEVELS = {"admin", "read", "write"}
 COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
     {
         "code": "workspace.dashboard",
-        "name": "团队看板",
+        "name": "产品看板",
         "path": "/welcome",
         "parent_code": None,
         "menu_type": "page",
@@ -102,6 +102,16 @@ COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
         "menu_type": "page",
         "sort_order": 34,
         "required_permissions": ["delivery.rd_executor_policies.manage"],
+        "status": "active",
+    },
+    {
+        "code": "delivery.rd_collaboration",
+        "name": "研发协同",
+        "path": "/delivery/rd-collaboration",
+        "parent_code": "delivery",
+        "menu_type": "page",
+        "sort_order": 36,
+        "required_permissions": ["delivery.rd_collaboration.read"],
         "status": "active",
     },
     {
@@ -196,7 +206,7 @@ COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
     },
     {
         "code": "governance",
-        "name": "运营治理",
+        "name": "运维治理",
         "path": "/governance",
         "parent_code": None,
         "menu_type": "group",
@@ -417,6 +427,7 @@ COMPATIBILITY_ROLE_MENU_GRANTS: dict[str, set[str]] = {
         "delivery.requirements",
         "delivery.requirement_full_chain",
         "delivery.rd_executor_policies",
+        "delivery.rd_collaboration",
         "delivery.versions",
         "delivery.bugs",
         "product.assets",

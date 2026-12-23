@@ -12,6 +12,12 @@ const routes = [
     layout: false,
   },
   {
+    path: '/set-password',
+    component: './PasswordSetup',
+    hideInMenu: true,
+    layout: false,
+  },
+  {
     path: '/account/profile',
     component: './AccountProfile',
     hideInMenu: true,
@@ -29,7 +35,7 @@ const routes = [
   },
   {
     path: '/welcome',
-    name: '团队看板',
+    name: '产品看板',
     icon: 'HomeOutlined',
     component: './Dashboard',
   },
@@ -107,9 +113,20 @@ const routes = [
       },
       {
         path: '/delivery/rd-executor-policies',
-        name: '研发执行器策略',
+        name: '研发执行策略',
         icon: 'ControlOutlined',
         component: './RdExecutorPolicies',
+      },
+      {
+        path: '/delivery/rd-collaboration',
+        name: '研发协同',
+        icon: 'ApartmentOutlined',
+        component: './RdCollaboration',
+      },
+      {
+        path: '/delivery/rd-role-experiences',
+        component: './RdRoleExperiences',
+        hideInMenu: true,
       },
       {
         path: '/delivery/versions',
@@ -150,7 +167,7 @@ const routes = [
   },
   {
     path: '/governance',
-    name: '运营治理',
+    name: '运维治理',
     icon: 'ControlOutlined',
     routes: [
       {
@@ -221,6 +238,12 @@ const routes = [
         name: '角色管理',
         icon: 'SafetyCertificateOutlined',
         component: './Roles',
+      },
+      {
+        path: '/system/roles/:roleId/users',
+        name: '分配用户',
+        component: './RoleUsers',
+        hideInMenu: true,
       },
       {
         path: '/system/menus',

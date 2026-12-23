@@ -395,7 +395,7 @@ export default function ExecutionTracesPage() {
     <>
       {messageContextHolder}
       <ManagementListPage<ExecutionTraceListItem>
-        breadcrumbGroup="运营治理"
+        breadcrumbGroup="运维治理"
         columns={columns}
         dataSource={listState.rows}
         viewStorageKey="governance.execution_traces"

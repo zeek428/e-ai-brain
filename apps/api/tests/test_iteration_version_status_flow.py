@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.product_version_dashboard import product_version_dashboard_response
+from tests.requirement_fixtures import seed_accepted_assessment_provenance
 
 client = TestClient(app)
 
@@ -55,6 +56,7 @@ def create_requirement(
 
 
 def approve_requirement(headers: dict[str, str], requirement_id: str) -> dict[str, str]:
+    seed_accepted_assessment_provenance(app.state.store, requirement_id)
     return client.post(
         f"/api/requirements/{requirement_id}/approve",
         json={"comment": "进入版本范围"},
@@ -183,7 +185,54 @@ def test_advancing_active_version_to_testing_syncs_included_requirements_to_test
     assert get_requirement(headers, review_requirement["id"])["status"] == "testing"
 
 
-def test_advancing_testing_version_to_released_blocks_unfinished_requirements():
+def test_version_ready_for_release_and_deploying_are_distinct_delivery_stages():
+    app.state.store.reset()
+    headers = auth_headers()
+    product = create_product(headers, "version-flow-ready-for-release")
+    version = create_version(headers, product["id"], "2026-08-ready", status="testing")
+
+    ready = client.post(
+        f"/api/product-versions/{version['id']}/advance-status",
+        json={"reason": "测试和远程交付证据已完成", "target_status": "ready_for_release"},
+        headers=headers,
+    )
+
+    assert ready.status_code == 200
+    assert ready.json()["data"]["version"]["status"] == "ready_for_release"
+    deploying = client.post(
+        f"/api/product-versions/{version['id']}/advance-status",
+        json={"reason": "人工批准部署", "target_status": "deploying"},
+        headers=headers,
+    )
+    assert deploying.status_code == 200
+    assert deploying.json()["data"]["version"]["status"] == "deploying"
+
+
+def test_collaboration_version_ready_transition_requires_trusted_delivery_finalization():
+    app.state.store.reset()
+    headers = auth_headers()
+    product = create_product(headers, "version-flow-rd-delivery-fence")
+    version = create_version(headers, product["id"], "2026-08-rd", status="testing")
+    app.state.store.rd_collaboration_runs["rd-run-version-fence"] = {
+        "id": "rd-run-version-fence",
+        "brain_app_id": "rd_brain",
+        "delivery_target": "ready_for_release",
+        "product_id": product["id"],
+        "product_version_id": version["id"],
+        "status": "verifying",
+    }
+
+    response = client.post(
+        f"/api/product-versions/{version['id']}/advance-status",
+        json={"reason": "尝试绕过交付证据", "target_status": "ready_for_release"},
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "RD_DELIVERY_FINALIZATION_REQUIRED"
+
+
+def test_ready_for_release_then_deploying_blocks_unfinished_requirements():
     app.state.store.reset()
     headers = auth_headers()
     product = create_product(headers, "version-flow-release")
@@ -207,7 +256,7 @@ def test_advancing_testing_version_to_released_blocks_unfinished_requirements():
 
     blocked = client.post(
         f"/api/product-versions/{version['id']}/advance-status",
-        json={"force": True, "target_status": "released"},
+        json={"target_status": "ready_for_release"},
         headers=headers,
     )
 
@@ -216,16 +265,39 @@ def test_advancing_testing_version_to_released_blocks_unfinished_requirements():
     assert get_requirement(headers, testing_requirement["id"])["status"] == "testing"
 
     set_requirement_status(unfinished_requirement["id"], "deferred")
-    released = client.post(
+    ready = client.post(
         f"/api/product-versions/{version['id']}/advance-status",
-        json={"reason": "版本发布", "target_status": "released"},
+        json={"reason": "待发布检查", "target_status": "ready_for_release"},
         headers=headers,
     )
 
-    assert released.status_code == 409
-    assert released.json()["detail"]["code"] == "PRODUCT_VERSION_STATUS_BLOCKED"
+    assert ready.status_code == 409
+    assert ready.json()["detail"]["code"] == "PRODUCT_VERSION_STATUS_BLOCKED"
     assert get_requirement(headers, testing_requirement["id"])["status"] == "testing"
     assert get_requirement(headers, ready_requirement["id"])["status"] == "ready_for_release"
+
+    set_requirement_status(testing_requirement["id"], "ready_for_release")
+    ready = client.post(
+        f"/api/product-versions/{version['id']}/advance-status",
+        json={"reason": "待发布检查完成", "target_status": "ready_for_release"},
+        headers=headers,
+    )
+
+    assert ready.status_code == 200
+    ready_data = ready.json()["data"]
+    assert ready_data["version"]["status"] == "ready_for_release"
+    assert ready_data["updated_requirements"] == []
+    assert get_requirement(headers, testing_requirement["id"])["status"] == "ready_for_release"
+    assert get_requirement(headers, ready_requirement["id"])["status"] == "ready_for_release"
+    assert get_requirement(headers, unfinished_requirement["id"])["status"] == "deferred"
+
+    deploying = client.post(
+        f"/api/product-versions/{version['id']}/advance-status",
+        json={"reason": "人工批准部署", "target_status": "deploying"},
+        headers=headers,
+    )
+    assert deploying.status_code == 200
+    assert deploying.json()["data"]["version"]["status"] == "deploying"
 
     set_requirement_status(testing_requirement["id"], "released")
     set_requirement_status(ready_requirement["id"], "released")
@@ -234,14 +306,8 @@ def test_advancing_testing_version_to_released_blocks_unfinished_requirements():
         json={"reason": "部署完成后发布版本", "target_status": "released"},
         headers=headers,
     )
-
     assert released.status_code == 200
-    released_data = released.json()["data"]
-    assert released_data["version"]["status"] == "released"
-    assert released_data["updated_requirements"] == []
-    assert get_requirement(headers, testing_requirement["id"])["status"] == "released"
-    assert get_requirement(headers, ready_requirement["id"])["status"] == "released"
-    assert get_requirement(headers, unfinished_requirement["id"])["status"] == "deferred"
+    assert released.json()["data"]["version"]["status"] == "released"
 
     archived = client.post(
         f"/api/product-versions/{version['id']}/advance-status",
@@ -498,8 +564,7 @@ def test_product_version_dashboard_aggregates_delivery_health_and_blockers():
     }
     assert data["governance_conclusion"] == {
         "detail": (
-            "当前版本有 6 个发布阻塞项，未关闭 Bug 2 个，"
-            "门禁失败 1 份，状态推进阻塞需求 0 条。"
+            "当前版本有 6 个发布阻塞项，未关闭 Bug 2 个，门禁失败 1 份，状态推进阻塞需求 0 条。"
         ),
         "level": "error",
         "next_action": "先处理阻塞队列中的 Bug、发布记录和分支问题，再重新查看推进影响。",
@@ -523,9 +588,7 @@ def test_product_version_dashboard_aggregates_delivery_health_and_blockers():
     assert data["release_readiness_checklist"]["missing_items"] == 0
     assert data["release_readiness_checklist"]["ready_items"] == 4
     assert data["release_readiness_checklist"]["risk_items"] == 0
-    readiness_by_key = {
-        item["key"]: item for item in data["release_readiness_checklist"]["items"]
-    }
+    readiness_by_key = {item["key"]: item for item in data["release_readiness_checklist"]["items"]}
     assert list(readiness_by_key) == [
         "requirements",
         "tasks",
@@ -603,21 +666,16 @@ def test_product_version_dashboard_aggregates_delivery_health_and_blockers():
         "title": "研发任务",
         "value": "任务进行中",
     }
+    assert delivery_stage_by_key["branches"]["action_target_id"] == "version_branch_dashboard"
     assert (
-        delivery_stage_by_key["branches"]["action_target_id"]
-        == "version_branch_dashboard"
-    )
-    assert (
-        delivery_stage_by_key["branches"]["action_target_type"]
-        == "product_version_branch_config"
+        delivery_stage_by_key["branches"]["action_target_type"] == "product_version_branch_config"
     )
     assert delivery_stage_by_key["branches"]["detail"] == "1 个分支 · 未创建 1 个"
     assert delivery_stage_by_key["branches"]["level"] == "warning"
     assert delivery_stage_by_key["inspections"]["detail"] == "1 份报告 · 高风险 1 份"
     assert delivery_stage_by_key["inspections"]["level"] == "warning"
     assert (
-        delivery_stage_by_key["code-reviews"]["action_target_id"]
-        == "code_review_report_dashboard"
+        delivery_stage_by_key["code-reviews"]["action_target_id"] == "code_review_report_dashboard"
     )
     assert delivery_stage_by_key["code-reviews"]["detail"] == "1 份报告 · 待确认 1 份"
     assert delivery_stage_by_key["bugs"]["detail"] == "2 个 Bug · 未关闭 2 个"
@@ -901,6 +959,7 @@ def test_product_version_dashboard_aggregates_delivery_health_and_blockers():
     assert limited_dashboard["branch_quality_governance"] == []
     assert limited_dashboard["summary"]["branch_quality_action_required"] == 0
     assert limited_dashboard["summary"]["branch_quality_pending_scan"] == 0
+    assert limited_dashboard["rd_collaboration"] is None
     assert limited_dashboard["access_issues"] == [
         {
             "code": "code_inspection.read",
@@ -1184,14 +1243,12 @@ def test_product_version_dashboard_blocks_release_without_successful_deployment(
         if item["key"] == "deployments"
     )
     assert (
-        deployment_stage["detail"]
-        == "1 个部署单 · 暂无部署阻塞 · 成功 1 个 · 失败 0 个 · "
+        deployment_stage["detail"] == "1 个部署单 · 暂无部署阻塞 · 成功 1 个 · 失败 0 个 · "
         "最近 succeeded 生产部署 · 2026-06-04 18:00"
     )
     assert data_with_release["governance_conclusion"] == {
         "detail": (
-            "待确认评审 0 份，状态推进阻塞需求 0 条，"
-            "交付证据覆盖：分支 0、巡检 0、评审 0、知识 0。"
+            "待确认评审 0 份，状态推进阻塞需求 0 条，交付证据覆盖：分支 0、巡检 0、评审 0、知识 0。"
         ),
         "level": "warning",
         "next_action": "补齐待确认评审、知识索引或交付证据后，再执行版本推进。",
@@ -1201,3 +1258,105 @@ def test_product_version_dashboard_blocks_release_without_successful_deployment(
     }
     assert data_with_release["blockers"] == []
     assert data_with_release["next_actions"] == []
+
+
+def test_product_version_dashboard_aggregates_active_rd_collaboration_and_entry_action():
+    app.state.store.reset()
+    headers = auth_headers()
+    product = create_product(headers, "version-dashboard-rd-collaboration")
+    version = create_version(headers, product["id"], "2026-rd-collaboration")
+    app.state.store.product_versions[version["id"]]["scope_version"] = 4
+    app.state.store.rd_collaboration_runs["run-dashboard-rd"] = {
+        "delivery_target": "ready_for_release",
+        "id": "run-dashboard-rd",
+        "product_id": product["id"],
+        "product_version_id": version["id"],
+        "run_generation": 1,
+        "scope_version": 4,
+        "status": "waiting_human",
+        "strategy_snapshot_id": "snapshot-dashboard-rd",
+    }
+    app.state.store.rd_run_seats["seat-dashboard-developer"] = {
+        "capacity": 2,
+        "collaboration_run_id": "run-dashboard-rd",
+        "id": "seat-dashboard-developer",
+        "role_code": "developer",
+        "status": "active",
+        "subject_type": "ai_employee",
+    }
+    app.state.store.rd_run_seats["seat-dashboard-tester"] = {
+        "collaboration_run_id": "run-dashboard-rd",
+        "id": "seat-dashboard-tester",
+        "role_code": "tester",
+        "status": "active",
+        "subject_type": "user",
+    }
+    app.state.store.rd_work_items["work-dashboard-done"] = {
+        "collaboration_run_id": "run-dashboard-rd",
+        "id": "work-dashboard-done",
+        "status": "approved",
+    }
+    app.state.store.rd_work_items["work-dashboard-blocked"] = {
+        "collaboration_run_id": "run-dashboard-rd",
+        "id": "work-dashboard-blocked",
+        "release_conditions": [
+            {
+                "kind": "parallel_resource_conflict",
+                "other_path": "src/api.py",
+                "path": "src/api.py",
+                "predecessor_work_item_id": "work-dashboard-done",
+                "repository_id": "repository-dashboard",
+                "successor_work_item_id": "work-dashboard-blocked",
+            }
+        ],
+        "status": "blocked",
+    }
+    app.state.store.rd_work_items["work-dashboard-human"] = {
+        "collaboration_run_id": "run-dashboard-rd",
+        "id": "work-dashboard-human",
+        "release_conditions": [
+            {
+                "kind": "parallel_resource_conflict",
+                "other_path": "src/api.py",
+                "path": "src/api.py",
+                "predecessor_work_item_id": "work-dashboard-done",
+                "repository_id": "repository-dashboard",
+                "successor_work_item_id": "work-dashboard-blocked",
+            }
+        ],
+        "status": "awaiting_human",
+    }
+    app.state.store.decision_requests["decision-dashboard-rd"] = {
+        "id": "decision-dashboard-rd",
+        "status": "pending",
+        "subject_id": "run-dashboard-rd",
+        "subject_type": "rd_collaboration_run",
+    }
+
+    response = client.get(f"/api/product-versions/{version['id']}/dashboard", headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["version"]["scope_version"] == 4
+    assert data["rd_collaboration"] == {
+        "action": {
+            "label": "继续研发协同",
+            "run_id": "run-dashboard-rd",
+            "type": "continue",
+        },
+        "active_run": {
+            "blocked_work_item_count": 1,
+            "capacity": {"available": 2, "frozen": 2, "used": 0},
+            "delivery_target": "ready_for_release",
+            "id": "run-dashboard-rd",
+            "pending_decision_count": 1,
+            "parallel_conflict_count": 1,
+            "role_codes": ["developer", "tester"],
+            "run_generation": 1,
+            "scope_version": 4,
+            "seat_count": 2,
+            "status": "waiting_human",
+            "total_work_item_count": 3,
+            "waiting_human_work_item_count": 1,
+        },
+    }

@@ -24,5 +24,5 @@ export default defineConfig({
   },
   request: {},
   routes,
-  title: 'Enterprise AI Brain',
+  title: 'IT AI Brain',
 });

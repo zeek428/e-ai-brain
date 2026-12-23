@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import secrets
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Request
+from psycopg import Error as PsycopgError
 
 from app.api.deps import api_error, require_permissions
 from app.core.listing import add_list_observability, sort_list_items
@@ -14,6 +18,11 @@ from app.services.agent_autonomy import (
     handle_agent_quality_gate_outcome,
     record_agent_coding_completed,
 )
+from app.services.ai_executor_assessment_gateway import execute_assessment_gateway_task
+from app.services.ai_executor_runner_assessment_completion import (
+    complete_ai_assessment_gateway_runner_task,
+)
+from app.services.ai_executor_runner_auto_commit import complete_ai_task_with_auto_commit
 from app.services.ai_executor_runner_constants import (
     AI_EXECUTOR_LOCAL_RUNNER_TYPES,
     AI_EXECUTOR_RUNNER_CAPABILITIES,
@@ -46,8 +55,6 @@ from app.services.ai_executor_runner_health import (
 from app.services.ai_executor_runner_packages import build_ai_executor_runner_install_package
 from app.services.ai_executor_runner_persistence import (
     _delete_runner_record,
-    _existing_pending_review,
-    _memory_collection,
     _persist_record,
     _persist_task_state_records,
     _read_collection,
@@ -60,6 +67,11 @@ from app.services.ai_executor_runner_queue import (
 )
 from app.services.ai_executor_runner_queue import (
     runner_queue_summary as _runner_queue_summary,
+)
+from app.services.ai_executor_runner_rd_completion import (
+    complete_rd_coding_runner_atomically,
+    move_ai_task_to_executor_review,
+    requires_pre_merge_quality_gate,
 )
 from app.services.ai_executor_runner_readiness import (
     runner_readiness_summary as _runner_readiness_summary,
@@ -92,23 +104,15 @@ from app.services.operational_records import record_audit_event
 from app.services.product_scope import product_scope_filter
 from app.services.quality_gates import (
     complete_pre_merge_quality_gate,
-    quality_gate_allows_auto_merge,
     start_pre_merge_quality_gate,
 )
-from app.services.task_graph_runtime import latest_graph_run, transition_latest_graph_run
-from app.services.task_output_summary import readable_task_output_summary
-from app.services.task_persistence_helpers import (
-    record_audit_event as record_task_audit_event,
+from app.services.rd_work_item_execution import (
+    fence_stale_coding_runner_completion,
+    is_rd_collaboration_task,
+    project_failed_coding_runner_result,
+    project_work_item_quality_gate_result,
 )
-from app.services.task_persistence_helpers import save_review_decision_records
-from app.services.task_review_artifacts import (
-    advance_requirement_after_task_completed,
-    confirm_code_review_report,
-    create_automated_testing_bugs,
-    create_knowledge_deposit,
-    create_post_release_bugs,
-)
-from app.services.task_workflow_context import task_workflow_write_store
+from app.services.task_output_summary import readable_runner_task_output_summary
 
 
 def _ensure_admin(user: dict[str, Any]) -> None:
@@ -164,6 +168,31 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _normalized_attestation_public_key(value: str | None) -> str:
+    public_key = _ensure_non_blank(value, "attestation_public_key")
+    try:
+        key_bytes = base64.b64decode(public_key, validate=True)
+        Ed25519PublicKey.from_public_bytes(key_bytes)
+    except (TypeError, ValueError) as exc:
+        raise api_error(
+            400,
+            "VALIDATION_ERROR",
+            "attestation_public_key must be a base64-encoded Ed25519 public key",
+        ) from exc
+    return public_key
+
+
+def _ensure_active_attestation_is_ready(runner: dict[str, Any]) -> None:
+    if runner.get("attestation_status") != "active":
+        return
+    if not runner.get("attestation_public_key") or not runner.get("trust_boundary_id"):
+        raise api_error(
+            409,
+            "AI_EXECUTOR_ATTESTATION_NOT_READY",
+            "Active attestation requires a registered public key and trust boundary",
+        )
+
+
 def create_ai_executor_runner_install_package_response(
     *,
     arch: str | None = None,
@@ -184,7 +213,6 @@ def create_ai_executor_runner_install_package_response(
     runner = _read_record(current_store, "ai_executor_runners", runner_id)
     if runner is None:
         raise api_error(404, "NOT_FOUND", "AI executor runner not found")
-
     return build_ai_executor_runner_install_package(
         runner,
         arch=arch,
@@ -248,12 +276,49 @@ def _load_executor_policy_for_ai_task(
     current_store: Any,
     ai_task: dict[str, Any],
 ) -> dict[str, Any] | None:
+    input_json = ai_task.get("input_json") if isinstance(ai_task.get("input_json"), dict) else {}
+    collaboration = (
+        input_json.get("rd_collaboration")
+        if isinstance(input_json.get("rd_collaboration"), dict)
+        else {}
+    )
+    frozen_execution = (
+        collaboration.get("execution_policy_snapshot")
+        if isinstance(collaboration.get("execution_policy_snapshot"), dict)
+        else {}
+    )
+    frozen_policy = frozen_execution.get("resolved_executor_policy")
+    if isinstance(frozen_policy, dict):
+        # Collaboration work is intentionally isolated from the mutable
+        # executor-policy catalog after dispatch.  Completion and quality-gate
+        # behavior must use only this immutable, task-bound projection.
+        return dict(frozen_policy)
     policy_id = _executor_policy_id_from_task(ai_task)
     if not policy_id:
         return None
     policy = _read_record(current_store, "rd_task_executor_policies", policy_id)
+    executor_snapshot = (
+        input_json.get("executor") if isinstance(input_json.get("executor"), dict) else {}
+    )
+    runner_task = _read_record(
+        current_store,
+        "ai_executor_tasks",
+        str(executor_snapshot.get("runner_task_id") or ""),
+    )
+    request_config = (
+        runner_task.get("request_config")
+        if isinstance(runner_task, dict) and isinstance(runner_task.get("request_config"), dict)
+        else {}
+    )
+    runtime_policy = request_config.get("runtime_policy")
+    if not isinstance(runtime_policy, dict):
+        runtime_policy = (
+            executor_snapshot.get("runtime_policy")
+            if isinstance(executor_snapshot.get("runtime_policy"), dict)
+            else {}
+        )
     if policy is not None:
-        return policy
+        return {**policy, **runtime_policy}
     repository = getattr(current_store, "repository", None)
     list_policies = getattr(repository, "list_rd_task_executor_policies", None)
     if not callable(list_policies):
@@ -264,7 +329,7 @@ def _load_executor_policy_for_ai_task(
         task_type=str(ai_task.get("task_type") or ""),
     ):
         if candidate.get("id") == policy_id:
-            return dict(candidate)
+            return {**dict(candidate), **runtime_policy}
     return None
 
 
@@ -273,232 +338,54 @@ def _code_change_review_mode(policy: dict[str, Any] | None) -> str:
     return "auto_commit" if mode == "auto_commit" else "manual_review"
 
 
-def _complete_ai_task_with_auto_commit_if_configured(
-    current_store: Any,
-    *,
-    ai_task: dict[str, Any],
-    executor_snapshot: dict[str, Any],
-    output_json: dict[str, Any],
-    quality_gate_run: dict[str, Any] | None,
-    runner_id: str,
-) -> bool:
-    policy = _load_executor_policy_for_ai_task(current_store, ai_task)
-    if (
-        _code_change_review_mode(policy) != "auto_commit"
-        or quality_gate_run is None
-        or not quality_gate_allows_auto_merge(quality_gate_run)
-    ):
-        return False
-
-    write_store = task_workflow_write_store(current_store)
-    task = write_store.ai_tasks.get(ai_task["id"], dict(ai_task))
-    now = datetime.now(UTC).isoformat()
-    review_id = current_store.new_id("review")
-    review = {
-        "ai_task_id": task["id"],
-        "content": output_json,
-        "created_at": now,
-        "decided_at": now,
-        "decided_by": "system",
-        "decision_reason": "auto_commit_by_executor_policy",
-        "id": review_id,
-        "questions": [],
-        "stage": task.get("task_type") or "executor_result",
-        "status": "approved",
-        "updated_at": now,
-        "version": 1,
-    }
-    if getattr(write_store, "repository", None) is None:
-        _memory_collection(write_store, "human_reviews")[review_id] = review
-    review_ids = list(task.get("review_ids") or [])
-    if review_id not in review_ids:
-        review_ids.append(review_id)
-    task.update(
-        {
-            "current_step": "executor_completed",
-            "output_json": output_json,
-            "review_ids": review_ids,
-            "status": "completed",
-            "updated_at": now,
-        }
-    )
-
-    audit_start_index = len(write_store.audit_events)
-    record_task_audit_event(
-        write_store,
-        event_type="ai_task.executor_completed",
-        actor_id=runner_id,
-        ai_task_id=task["id"],
-        subject_type="ai_task",
-        subject_id=task["id"],
-        payload={
-            "ai_task_id": task["id"],
-            **executor_snapshot,
-            "code_change_review_mode": "auto_commit",
-            "executor_policy_id": (policy or {}).get("id"),
-            "quality_gate_run_id": quality_gate_run["id"],
-        },
-    )
-    from app.services.ai_executor_workspace_isolation import (
-        mark_ai_executor_workspace_isolation_decision,
-    )
-
-    mark_ai_executor_workspace_isolation_decision(
-        current_store,
-        action="merge",
-        decided_by="system",
-        reason="auto_commit_by_executor_policy",
-        task=task,
-    )
-    confirm_code_review_report(write_store, task)
-    created_bug_ids = [
-        *create_automated_testing_bugs(write_store, actor_id="system", task=task),
-        *create_post_release_bugs(write_store, actor_id="system", task=task),
-    ]
-    advance_requirement_after_task_completed(write_store, task)
-    knowledge_deposit = create_knowledge_deposit(write_store, task)
-    checkpoint = transition_latest_graph_run(
-        write_store,
-        task=task,
-        status="completed",
-        current_step="complete_archive",
-        state_snapshot={
-            "code_change_review_mode": "auto_commit",
-            "quality_gate_run_id": quality_gate_run["id"],
-            "review_id": review_id,
-            "task_status": task["status"],
-        },
-    )
-    record_task_audit_event(
-        write_store,
-        event_type="review.submitted",
-        actor_id="system",
-        ai_task_id=task["id"],
-        subject_type="human_review",
-        subject_id=review_id,
-        payload={
-            "code_change_review_mode": "auto_commit",
-            "decision": "approved",
-            "executor_policy_id": (policy or {}).get("id"),
-            "quality_gate_run_id": quality_gate_run["id"],
-        },
-    )
-    record_task_audit_event(
-        write_store,
-        event_type="ai_task.executor_auto_committed",
-        actor_id="system",
-        ai_task_id=task["id"],
-        subject_type="ai_task",
-        subject_id=task["id"],
-        payload={
-            "executor_policy_id": (policy or {}).get("id"),
-            "quality_gate_run_id": quality_gate_run["id"],
-            "runner_id": runner_id,
-            "runner_task_id": executor_snapshot.get("runner_task_id"),
-        },
-    )
-    graph_run = latest_graph_run(write_store, task)
-    requirement = write_store.requirements.get(task.get("requirement_id"))
-    code_review_report = (
-        write_store.code_review_reports.get(task.get("code_review_report_id"))
-        if task.get("code_review_report_id")
-        else None
-    )
-    save_review_decision_records(
-        write_store,
-        task=task,
-        review=review,
-        graph_run=graph_run,
-        checkpoint=checkpoint,
-        requirement=requirement,
-        knowledge_deposits=[knowledge_deposit],
-        bugs=[write_store.bugs[bug_id] for bug_id in created_bug_ids],
-        code_review_report=code_review_report,
-        audit_events=write_store.audit_events[audit_start_index:],
-    )
-    return True
-
-
-def _move_ai_task_to_executor_review(
-    current_store: Any,
-    *,
-    ai_task: dict[str, Any],
-    actor_id: str,
-    executor_snapshot: dict[str, Any],
-    output_json: dict[str, Any],
-    quality_gate_run: dict[str, Any] | None = None,
-) -> None:
-    now = datetime.now(UTC).isoformat()
-    review_output = (
-        {**output_json, "quality_gate": quality_gate_run}
-        if quality_gate_run is not None
-        else output_json
-    )
-    updated_task = {
-        **ai_task,
-        "current_step": "executor_completed",
-        "output_json": review_output,
-        "status": "waiting_review",
-        "updated_at": now,
-    }
-    reviews: list[dict[str, Any]] = []
-    existing_review = _existing_pending_review(
-        current_store,
-        updated_task["id"],
-        str(updated_task.get("task_type") or "executor_result"),
-    )
-    if existing_review is None:
-        review_id = current_store.new_id("review")
-        reviews.append(
-            {
-                "ai_task_id": updated_task["id"],
-                "content": review_output,
-                "created_at": now,
-                "decided_at": None,
-                "decided_by": None,
-                "decision_reason": None,
-                "id": review_id,
-                "questions": [],
-                "stage": updated_task.get("task_type") or "executor_result",
-                "status": "pending",
-                "updated_at": now,
-                "version": 1,
-            }
-        )
-    review_ids = list(updated_task.get("review_ids") or [])
-    for review in reviews or ([existing_review] if existing_review else []):
-        if review and review["id"] not in review_ids:
-            review_ids.append(review["id"])
-    updated_task["review_ids"] = review_ids
-    audit_event = record_audit_event(
-        current_store,
-        event_type="ai_task.executor_completed",
-        actor_id=actor_id,
-        subject_type="ai_task",
-        subject_id=updated_task["id"],
-        payload={
-            "ai_task_id": updated_task["id"],
-            **executor_snapshot,
-            "quality_gate_run_id": (quality_gate_run or {}).get("id"),
-            "quality_gate_status": (quality_gate_run or {}).get("status"),
-        },
-    )
-    _persist_task_state_records(
-        current_store,
-        audit_events=[audit_event],
-        reviews=reviews or None,
-        task=updated_task,
-    )
-
-
 def _sync_runner_completion_to_ai_task(
     current_store: Any,
     *,
     task: dict[str, Any],
     runner_id: str,
 ) -> None:
+    # Remote push completion is intentionally not a release transition and its
+    # reported SHA is not trusted.  Only the signed provider callback projector
+    # can reconcile immutable delivery evidence.
+    if task.get("task_kind") == "git_push":
+        return
     ai_task = _load_ai_task(current_store, task.get("ai_task_id"))
     if ai_task is None:
+        return
+    if task.get("task_kind") == "work_item_review":
+        if task.get("status") not in AI_EXECUTOR_TASK_TERMINAL_STATUSES:
+            return
+        from app.services.rd_ai_work_item_reviews import complete_ai_work_item_review
+
+        complete_ai_work_item_review(
+            current_store,
+            ai_task=ai_task,
+            runner_task=task,
+        )
+        return
+    if complete_rd_coding_runner_atomically(
+        current_store,
+        ai_task=ai_task,
+        coding_runner_task=task,
+        runner_id=runner_id,
+        resolve_executor_policy=_load_executor_policy_for_ai_task,
+    ):
+        return
+    # A terminal coding Runner failure is recoverable only while the linked
+    # attempt still owns a running work item.  Project it before the generic
+    # stale-result fence so an older task-only failure projection can be
+    # reconciled into the collaboration aggregate as well.
+    if project_failed_coding_runner_result(
+        current_store,
+        ai_task=ai_task,
+        runner_task=task,
+    ):
+        return
+    if fence_stale_coding_runner_completion(
+        current_store,
+        ai_task=ai_task,
+        runner_task=task,
+    ):
         return
     if task.get("task_kind") == "quality_gate":
         if task.get("status") in {"queued", "claimed", "running"}:
@@ -508,6 +395,16 @@ def _sync_runner_completion_to_ai_task(
             verifier_runner_task=task,
         )
         if quality_gate_run is None:
+            return
+        work_item_projection = project_work_item_quality_gate_result(
+            current_store,
+            ai_task_id=ai_task["id"],
+            quality_gate_run=quality_gate_run,
+            runner_task_id=task["id"],
+        )
+        if work_item_projection and work_item_projection.get("late_result"):
+            return
+        if work_item_projection and work_item_projection.get("next_state") == "rework_required":
             return
         output_json = (
             ai_task.get("output_json") if isinstance(ai_task.get("output_json"), dict) else {}
@@ -574,7 +471,7 @@ def _sync_runner_completion_to_ai_task(
             )
             return
         if loop_outcome.get("action") == "review":
-            _move_ai_task_to_executor_review(
+            move_ai_task_to_executor_review(
                 current_store,
                 ai_task=ai_task,
                 actor_id=runner_id,
@@ -583,16 +480,17 @@ def _sync_runner_completion_to_ai_task(
                 quality_gate_run=quality_gate_run,
             )
             return
-        if _complete_ai_task_with_auto_commit_if_configured(
+        if complete_ai_task_with_auto_commit(
             current_store,
             ai_task=ai_task,
             executor_snapshot=executor_snapshot,
             output_json=output_json,
+            policy=_load_executor_policy_for_ai_task(current_store, ai_task),
             quality_gate_run=quality_gate_run,
             runner_id=runner_id,
         ):
             return
-        _move_ai_task_to_executor_review(
+        move_ai_task_to_executor_review(
             current_store,
             ai_task=ai_task,
             actor_id=runner_id,
@@ -657,17 +555,60 @@ def _sync_runner_completion_to_ai_task(
             },
             "result": task.get("result_json") or {},
         }
-        output_summary = readable_task_output_summary(output_json)
+        output_summary = readable_runner_task_output_summary(task)
         if output_summary:
             output_json["summary"] = output_summary
         policy = _load_executor_policy_for_ai_task(current_store, ai_task)
-        if _code_change_review_mode(policy) == "auto_commit" or autonomy_enabled(policy):
+        if is_rd_collaboration_task(ai_task):
+            requires_quality_gate = requires_pre_merge_quality_gate(ai_task)
+        else:
+            requires_quality_gate = (
+                _code_change_review_mode(policy) == "auto_commit" or autonomy_enabled(policy)
+            )
+        if requires_quality_gate:
             quality_gate_run, verifier_task = start_pre_merge_quality_gate(
                 current_store,
                 ai_task=ai_task,
                 coding_runner_task=task,
                 executor_policy=policy,
             )
+            if is_rd_collaboration_task(ai_task):
+                input_json = (
+                    ai_task.get("input_json")
+                    if isinstance(ai_task.get("input_json"), dict)
+                    else {}
+                )
+                collaboration = (
+                    input_json.get("rd_collaboration")
+                    if isinstance(input_json.get("rd_collaboration"), dict)
+                    else {}
+                )
+                attempt_id = str(
+                    (task.get("input_payload") or {}).get("rd_work_item_attempt_id")
+                    or collaboration.get("attempt_id")
+                    or ""
+                ).strip()
+                if attempt_id:
+                    verifier_task = {
+                        **verifier_task,
+                        "input_payload": {
+                            **dict(verifier_task.get("input_payload") or {}),
+                            "rd_collaboration_run_id": ai_task["collaboration_run_id"],
+                            "rd_work_item_attempt_id": attempt_id,
+                            "rd_work_item_id": ai_task["work_item_id"],
+                        },
+                        "request_config": {
+                            **dict(verifier_task.get("request_config") or {}),
+                            "rd_collaboration_run_id": ai_task["collaboration_run_id"],
+                            "rd_work_item_attempt_id": attempt_id,
+                            "rd_work_item_id": ai_task["work_item_id"],
+                        },
+                    }
+                    _persist_record(
+                        current_store,
+                        "save_ai_executor_task_record",
+                        verifier_task,
+                    )
             record_agent_coding_completed(
                 current_store,
                 coding_runner_task=task,
@@ -676,7 +617,7 @@ def _sync_runner_completion_to_ai_task(
             )
             if verifier_task.get("status") == "blocked":
                 output_json["quality_gate"] = quality_gate_run
-                _move_ai_task_to_executor_review(
+                move_ai_task_to_executor_review(
                     current_store,
                     actor_id=runner_id,
                     ai_task=ai_task,
@@ -721,7 +662,7 @@ def _sync_runner_completion_to_ai_task(
                 task=updated_task,
             )
             return
-        _move_ai_task_to_executor_review(
+        move_ai_task_to_executor_review(
             current_store,
             actor_id=runner_id,
             ai_task=ai_task,
@@ -773,7 +714,6 @@ def _sync_runner_completion_to_scheduled_run(
     from app.services.scheduled_job_ai_executor import (
         sync_ai_executor_completion_to_scheduled_run,
     )
-
     if sync_ai_executor_completion_to_scheduled_run(
         current_store,
         runner_id=runner_id,
@@ -949,6 +889,7 @@ def create_ai_executor_runner_response(
             "workspace_roots",
         ),
     }
+    _ensure_active_attestation_is_ready(runner)
     audit_event = record_audit_event(
         current_store,
         event_type="ai_executor_runner.created",
@@ -1276,6 +1217,7 @@ def patch_ai_executor_runner_response(
         updates["metadata"] = dict(updates["metadata"] or {})
     updates = patch_runner_trust_fields(updates, runner=runner, ensure_enum=_ensure_enum)
     runner = {**runner, **updates, "updated_at": datetime.now(UTC).isoformat()}
+    _ensure_active_attestation_is_ready(runner)
     audit_event = record_audit_event(
         current_store,
         event_type="ai_executor_runner.updated",
@@ -1457,6 +1399,52 @@ def runner_heartbeat_response(
     return _runner_public(runner)
 
 
+def register_ai_executor_runner_attestation_key_response(
+    *,
+    attestation_public_key: str,
+    current_store: Any,
+    request: Request,
+    runner_id: str,
+) -> dict[str, Any]:
+    runner = _authenticated_runner(current_store, request=request, runner_id=runner_id)
+    public_key = _normalized_attestation_public_key(attestation_public_key)
+    existing_key = str(runner.get("attestation_public_key") or "").strip()
+    if existing_key and existing_key != public_key:
+        raise api_error(
+            409,
+            "AI_EXECUTOR_ATTESTATION_KEY_IMMUTABLE",
+            "Runner attestation public key is already registered; "
+            "rotate it through administrator configuration",
+        )
+    if existing_key == public_key:
+        return _runner_public(runner)
+    now = datetime.now(UTC).isoformat()
+    runner = {
+        **runner,
+        "attestation_key_fingerprint": hashlib.sha256(public_key.encode("utf-8")).hexdigest(),
+        "attestation_public_key": public_key,
+        "updated_at": now,
+    }
+    audit_event = record_audit_event(
+        current_store,
+        event_type="ai_executor_runner.attestation_key_registered",
+        actor_id=runner_id,
+        subject_type="ai_executor_runner",
+        subject_id=runner_id,
+        payload={
+            "attestation_key_fingerprint": runner["attestation_key_fingerprint"],
+            "attestation_status": runner.get("attestation_status"),
+        },
+    )
+    _persist_record(
+        current_store,
+        "save_ai_executor_runner_record",
+        runner,
+        audit_event=audit_event,
+    )
+    return _runner_public(runner)
+
+
 def find_available_runner(
     current_store: Any,
     *,
@@ -1634,6 +1622,30 @@ def claim_ai_executor_task_response(
     )
     _sync_runner_task_to_deployment(current_store, runner_id=runner_id, task=task)
     return {"task": _task_public(task)}
+
+
+def _reconcile_terminal_quality_gate_completion(
+    current_store: Any,
+    *,
+    task: dict[str, Any],
+    runner_id: str,
+) -> bool:
+    """Replay a persisted quality-gate projection after a post-write failure.
+
+    Runner result persistence happens before downstream collaboration projection.
+    A transient projection error must therefore remain recoverable when the
+    Runner retries its already-terminal completion callback.
+    """
+    if task.get("task_kind") != "quality_gate" or task.get("status") not in {
+        "succeeded",
+        "failed",
+        "cancelled",
+        "timed_out",
+        "dead_letter",
+    }:
+        return False
+    _sync_runner_completion_to_ai_task(current_store, task=task, runner_id=runner_id)
+    return True
 
 
 def _sync_ai_executor_task_by_id(current_store: Any, task_id: str) -> dict[str, Any]:
@@ -1923,12 +1935,42 @@ def retry_ai_executor_task_response(
             "source_task_id": source_task["id"],
         },
     )
-    _persist_record(
-        current_store,
-        "save_ai_executor_task_record",
-        retry_task,
-        audit_event=audit_event,
-    )
+    assessment_execution_id = str(
+        (source_task.get("input_payload") or {}).get("assessment_execution_id") or ""
+    ).strip()
+    if assessment_execution_id and source_task.get("task_kind") == "assessment":
+        retry_assessment = getattr(
+            getattr(current_store, "repository", None),
+            "retry_ai_assessment_runner_task",
+            None,
+        )
+        if not callable(retry_assessment):
+            raise api_error(
+                503,
+                "REPOSITORY_REQUIRED",
+                "Assessment retry persistence is unavailable",
+            )
+        try:
+            retry_assessment(
+                source_task=source_task,
+                retry_task=retry_task,
+                audit_event=audit_event,
+            )
+        except PsycopgError:
+            raise
+        except Exception as exc:
+            raise api_error(
+                409,
+                getattr(exc, "code", "ASSESSMENT_EXECUTION_INVALID"),
+                str(exc),
+            ) from exc
+    else:
+        _persist_record(
+            current_store,
+            "save_ai_executor_task_record",
+            retry_task,
+            audit_event=audit_event,
+        )
     _sync_runner_completion_to_scheduled_run(
         current_store,
         task=retry_task,
@@ -1955,9 +1997,15 @@ def complete_ai_executor_task_response(
     task = _read_record(current_store, "ai_executor_tasks", task_id)
     if task is None or task.get("runner_id") != runner_id:
         raise api_error(404, "NOT_FOUND", "AI executor task not found")
-    if task.get("status") in AI_EXECUTOR_TASK_TERMINAL_STATUSES:
-        raise api_error(409, "AI_EXECUTOR_TASK_TERMINAL", "Terminal task cannot be completed")
     status = _ensure_enum(getattr(payload, "status", None), AI_EXECUTOR_TASK_STATUSES, "status")
+    if task.get("status") in AI_EXECUTOR_TASK_TERMINAL_STATUSES:
+        if status == task.get("status") and _reconcile_terminal_quality_gate_completion(
+            current_store,
+            task=task,
+            runner_id=runner_id,
+        ):
+            return {"task": _task_public(task)}
+        raise api_error(409, "AI_EXECUTOR_TASK_TERMINAL", "Terminal task cannot be completed")
     if status not in AI_EXECUTOR_TASK_TERMINAL_STATUSES and status != "running":
         raise api_error(400, "VALIDATION_ERROR", "Task completion status is invalid")
     now = datetime.now(UTC).isoformat()
@@ -1971,6 +2019,38 @@ def complete_ai_executor_task_response(
         "status": status,
         "updated_at": now,
     }
+    # This guard belongs before the completion write and every downstream
+    # projection.  A stale v2 coding result may be retained as Runner evidence,
+    # but it must not create a verifier, quality gate, Review or AI-task state
+    # transition after its attempt/work-item lease was revoked.
+    linked_ai_task = _load_ai_task(current_store, task.get("ai_task_id"))
+    if (
+        linked_ai_task is not None
+        and task.get("status") == "succeeded"
+        and complete_rd_coding_runner_atomically(
+            current_store,
+            ai_task=linked_ai_task,
+            coding_runner_task=task,
+            runner_id=runner_id,
+            resolve_executor_policy=_load_executor_policy_for_ai_task,
+        )
+    ):
+        return {"task": _task_public(task)}
+    if linked_ai_task is not None and fence_stale_coding_runner_completion(
+        current_store,
+        ai_task=linked_ai_task,
+        runner_task=task,
+    ):
+        _persist_record(
+            current_store,
+            "save_ai_executor_task_record",
+            task,
+            audit_event=None,
+        )
+        return {"task": _task_public(task)}
+    assessment_execution_id = str(
+        task.get("input_payload", {}).get("assessment_execution_id") or ""
+    )
     audit_event = record_audit_event(
         current_store,
         event_type=f"ai_executor_task.{status}",
@@ -1982,15 +2062,86 @@ def complete_ai_executor_task_response(
             "runner_id": runner_id,
             "scheduled_job_id": task.get("scheduled_job_id"),
             "scheduled_job_run_id": task.get("scheduled_job_run_id"),
+            "assessment_execution_id": assessment_execution_id or None,
+            "model_invocation_id": task["result_json"].get("model_invocation_id"),
             "status": status,
         },
     )
-    _persist_record(
-        current_store,
-        "save_ai_executor_task_record",
-        task,
-        audit_event=audit_event,
-    )
+    persisted_assessment_completion = False
+    if assessment_execution_id and status == "succeeded":
+        from app.services.requirement_assessments import (
+            complete_ai_assessment_execution_from_runner,
+        )
+
+        assessment_id = str(task["input_payload"].get("assessment_id") or "")
+        executor_profile_id = str(task["input_payload"].get("executor_profile_id") or "")
+        if not assessment_id or not executor_profile_id:
+            raise api_error(
+                409,
+                "ASSESSMENT_EXECUTION_INVALID",
+                "Assessment runner task is missing frozen execution provenance",
+            )
+        complete_atomically = getattr(
+            getattr(current_store, "repository", None),
+            "complete_ai_assessment_runner_task",
+            None,
+        )
+        if callable(complete_atomically):
+            model_invocation_id = str(task["result_json"].get("model_invocation_id") or "").strip()
+            if not model_invocation_id:
+                raise api_error(
+                    400,
+                    "ASSESSMENT_MODEL_INVOCATION_INVALID",
+                    "Assessment runner result must include model_invocation_id",
+                )
+            try:
+                complete_atomically(
+                    task=task,
+                    assessment_id=assessment_id,
+                    execution_id=assessment_execution_id,
+                    executor_profile_id=executor_profile_id,
+                    runner_id=runner_id,
+                    model_invocation_id=model_invocation_id,
+                    audit_event=audit_event,
+                    outbox_event={
+                        "id": f"assessment-runner-complete-{task_id}",
+                        "aggregate_type": "requirement_assessment_execution",
+                        "aggregate_id": assessment_execution_id,
+                        "event_type": "requirement_assessment.runner_completed",
+                        "idempotency_key": f"assessment-runner-complete:{task_id}",
+                        "payload_json": {
+                            "assessment_id": assessment_id,
+                            "execution_id": assessment_execution_id,
+                            "model_invocation_id": model_invocation_id,
+                            "runner_id": runner_id,
+                        },
+                    },
+                )
+            except PsycopgError:
+                raise
+            except Exception as exc:
+                code = getattr(exc, "code", "ASSESSMENT_EXECUTION_INVALID")
+                raise api_error(409, code, str(exc)) from exc
+            persisted_assessment_completion = True
+        else:
+            complete_ai_assessment_execution_from_runner(
+                current_store=current_store,
+                assessment_id=assessment_id,
+                execution_id=assessment_execution_id,
+                executor_profile_id=executor_profile_id,
+                runner_id=runner_id,
+                model_result={
+                    "model_invocation_id": task["result_json"].get("model_invocation_id"),
+                    "assessment_opinion": task["result_json"].get("assessment_opinion"),
+                },
+            )
+    if not persisted_assessment_completion:
+        _persist_record(
+            current_store,
+            "save_ai_executor_task_record",
+            task,
+            audit_event=audit_event,
+        )
     probe_runner = runner_with_deployment_probe_result(runner, task=task)
     if probe_runner is not None:
         probe_audit_event = record_audit_event(
@@ -2023,3 +2174,27 @@ def complete_ai_executor_task_response(
     )
     _sync_runner_task_to_deployment(current_store, runner_id=runner_id, task=task)
     return {"task": _task_public(task)}
+
+
+def execute_ai_assessment_task_gateway_response(
+    *,
+    current_store: Any,
+    request: Request,
+    runner_id: str,
+    task_id: str,
+) -> dict[str, Any]:
+    return execute_assessment_gateway_task(
+        authenticate_runner=_authenticated_runner,
+        complete_assessment=partial(
+            complete_ai_assessment_gateway_runner_task,
+            append_task_logs=_append_task_logs,
+            sync_ai_task=_sync_runner_completion_to_ai_task,
+            sync_scheduled_run=_sync_runner_completion_to_scheduled_run,
+            task_public=_task_public,
+        ),
+        current_store=current_store,
+        request=request,
+        runner_id=runner_id,
+        sync_task=_sync_ai_executor_task_by_id,
+        task_id=task_id,
+    )

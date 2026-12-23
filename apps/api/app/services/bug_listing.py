@@ -16,6 +16,7 @@ from app.services.product_scope import product_scope_filter, user_can_read_produ
 BUG_SORT_FIELDS = {
     "assignee",
     "created_at",
+    "created_by",
     "id",
     "module_code",
     "severity",
@@ -76,6 +77,8 @@ def bug_summary_projection(bug: dict[str, Any], current_store: Any) -> dict[str,
 def list_bugs_response(
     *,
     current_store: Any,
+    assignee: str | None,
+    created_by: str | None,
     module: str | None,
     page: int | None,
     page_size: int | None,
@@ -100,6 +103,8 @@ def list_bugs_response(
         raise api_error(400, "VALIDATION_ERROR", "Unsupported sort_by")
 
     filters = {
+        "assignee": assignee,
+        "created_by": created_by,
         "module": module,
         "product_id": product_id,
         "severity": severity,
@@ -133,7 +138,7 @@ def list_bugs_response(
             sort_order=sort_order,
             started_at=started_at,
         )
-    query_filters = dict(filters)
+    query_filters = {key: value for key, value in filters.items() if value is not None}
     if product_scope_ids is not None:
         query_filters["product_scope_ids"] = product_scope_ids
 
@@ -202,6 +207,10 @@ def list_bugs_response(
             items = [item for item in items if item["source"] == source]
         items.sort(key=lambda item: item["created_at"], reverse=True)
         items = [bug_summary_projection(item, current_store) for item in items]
+    if assignee is not None:
+        items = [item for item in items if item.get("assignee") == assignee]
+    if created_by is not None:
+        items = [item for item in items if item.get("created_by") == created_by]
     items = [item for item in items if list_text_matches(item, title, ("title", "id"))]
     items = [item for item in items if list_text_matches(item, module, ("module_code",))]
     items = [

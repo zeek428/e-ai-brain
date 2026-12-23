@@ -8,7 +8,7 @@ Bring the AI Brain documentation set from a strong MVP design package to a produ
 
 ### In scope
 
-- Fix broken links in the enterprise AI Brain PRD and technical specification.
+- Fix broken links in the IT AI Brain PRD and technical specification.
 - Complete acceptance-test traceability by adding missing detailed test cases.
 - Clarify phase boundaries across MVP, v1.1, v1.2, and production-readiness validation.
 - Add API error semantics for core endpoints.

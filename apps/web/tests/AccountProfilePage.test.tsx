@@ -28,7 +28,7 @@ describe('AccountProfilePage', () => {
       },
       email: 'admin@example.com',
       id: 'user_admin',
-      menu_tree: [{ code: 'workspace.dashboard', name: '团队看板', path: '/welcome' }],
+      menu_tree: [{ code: 'workspace.dashboard', name: '产品看板', path: '/welcome' }],
       mobile: '',
       roles: ['admin'],
       username: 'admin@example.com',
@@ -64,7 +64,7 @@ describe('AccountProfilePage', () => {
         if (body.new_password) {
           expect(body).toEqual({
             current_password: 'old-secret',
-            new_password: 'new-secret-123',
+            new_password: 'New@Secret123',
           });
           return new Response(JSON.stringify({ data: { user: profileResponse } }), {
             headers: { 'Content-Type': 'application/json' },
@@ -135,10 +135,10 @@ describe('AccountProfilePage', () => {
       target: { value: 'old-secret' },
     });
     fireEvent.change(screen.getByLabelText('新密码'), {
-      target: { value: 'new-secret-123' },
+      target: { value: 'New@Secret123' },
     });
     fireEvent.change(screen.getByLabelText('确认新密码'), {
-      target: { value: 'new-secret-123' },
+      target: { value: 'New@Secret123' },
     });
     fireEvent.click(screen.getByRole('button', { name: /更新密码/ }));
 

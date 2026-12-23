@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+import secrets
 from time import perf_counter
 from typing import Any
 
@@ -17,9 +19,16 @@ from app.core.listing import (
 )
 from app.core.roles import ASSIGNABLE_ROLE_CODES
 from app.core.trace import envelope, get_trace_id
+from app.services.operational_records import record_audit_event
 from app.services.rbac_safety import (
     authorization_repository_from_request,
     ensure_authorization_managers_remain,
+)
+from app.services.user_invitations import (
+    PASSWORD_RESET_PURPOSE,
+    PASSWORD_SETUP_PURPOSE,
+    issue_password_setup_token,
+    send_password_setup_invitation,
 )
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -27,6 +36,7 @@ USER_MANAGE_PERMISSION = "system.users.manage"
 USER_STATUSES = {"active", "inactive"}
 USER_LIST_SORT_FIELDS = {"created_at", "display_name", "id", "status", "username"}
 DINGTALK_PROVIDER = "dingtalk"
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 settings = get_settings()
 
 
@@ -34,7 +44,7 @@ class UserCreateRequest(BaseModel):
     username: str
     display_name: str
     mobile: str | None = None
-    password: str
+    password: str | None = None
     roles: list[str] = Field(default_factory=lambda: ["viewer"])
     status: str = "active"
 
@@ -42,6 +52,7 @@ class UserCreateRequest(BaseModel):
 class UserPatchRequest(BaseModel):
     display_name: str | None = None
     mobile: str | None = None
+    # Accepted only so the endpoint can explicitly reject admin-set passwords.
     password: str | None = None
     roles: list[str] | None = None
     status: str | None = None
@@ -52,6 +63,56 @@ def _ensure_non_blank(value: str | None, field: str) -> str:
     if value is None or not value.strip():
         raise api_error(400, "VALIDATION_ERROR", f"{field} is required")
     return value.strip()
+
+
+def _normalize_username_email(value: str | None) -> str:
+    email = _ensure_non_blank(value, "username").lower()
+    if not EMAIL_RE.match(email):
+        raise api_error(400, "VALIDATION_ERROR", "登录账号必须是有效的邮箱地址")
+    return email
+
+
+def _record_user_audit(
+    request: Request,
+    *,
+    action: str,
+    actor_id: str,
+    payload: dict[str, Any],
+    user_id: str,
+) -> dict[str, Any]:
+    current_store = request.app.state.store
+    event = record_audit_event(
+        current_store,
+        actor_id=actor_id,
+        event_type=f"user.{action}",
+        payload=payload,
+        subject_id=user_id,
+        subject_type="user",
+    )
+    repository = getattr(current_store, "repository", None)
+    audit_repository = getattr(repository, "_audit_read_repository", None)
+    append_audit_event = getattr(audit_repository, "append_audit_event", None)
+    if callable(append_audit_event):
+        append_audit_event(event)
+    return event
+
+
+def _send_invitation_email(
+    request: Request,
+    *,
+    display_name: str,
+    email: str,
+    purpose: str = PASSWORD_SETUP_PURPOSE,
+    user_id: str,
+) -> dict[str, Any]:
+    token = issue_password_setup_token(request, purpose=purpose, user_id=user_id)
+    return send_password_setup_invitation(
+        request,
+        display_name=display_name,
+        email=email,
+        purpose=purpose,
+        token=token,
+    )
 
 
 def _normalize_mobile(value: str | None) -> str:
@@ -275,16 +336,24 @@ def create_user(
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
     require_permissions(user, {USER_MANAGE_PERMISSION})
-    username = _ensure_non_blank(payload.username, "username")
+    username = _normalize_username_email(payload.username)
+    if payload.password is not None:
+        raise api_error(
+            400,
+            "VALIDATION_ERROR",
+            "登录密码不能由管理员在后台设置，系统会通过邮件引导用户自行设置",
+        )
     display_name = _ensure_non_blank(payload.display_name, "display_name")
-    password = _ensure_non_blank(payload.password, "password")
     _ensure_enum(payload.status, USER_STATUSES, "user status")
     _ensure_roles(request, payload.roles)
     mobile = _normalize_mobile(payload.mobile)
     try:
         created = request.app.state.user_repository.create_user(
             display_name=display_name,
-            password=password,
+            # The administrator never chooses the password. Until the invited user
+            # sets one through the emailed link, password login stays disabled.
+            password=secrets.token_urlsafe(32),
+            password_login_enabled=False,
             roles=payload.roles,
             status=payload.status,
             username=username,
@@ -305,7 +374,112 @@ def create_user(
         if str(exc) == "user_exists":
             raise api_error(409, "USER_EXISTS", "User already exists") from exc
         raise
-    return envelope(_enrich_user_auth_summary(request, created), get_trace_id(request))
+    invitation = _send_invitation_email(
+        request,
+        display_name=display_name,
+        email=username,
+        user_id=str(created["id"]),
+    )
+    _record_user_audit(
+        request,
+        action="created",
+        actor_id=str(user["id"]),
+        user_id=str(created["id"]),
+        payload={
+            "email": username,
+            "invitation_email_sent": invitation.get("invitation_email_sent"),
+        },
+    )
+    enriched = _enrich_user_auth_summary(request, created)
+    enriched.update(invitation)
+    return envelope(enriched, get_trace_id(request))
+
+
+@router.post("/{user_id}/resend-invitation")
+def resend_user_invitation(
+    user_id: str,
+    request: Request,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_permissions(user, {USER_MANAGE_PERMISSION})
+    existing = _find_user_summary(request, user_id)
+    if existing is None:
+        raise api_error(404, "NOT_FOUND", "User not found")
+    if existing.get("local_password_configured"):
+        raise api_error(
+            409,
+            "PASSWORD_ALREADY_CONFIGURED",
+            "该用户已设置登录密码，无需重新发送设置密码邮件",
+        )
+    username = str(existing.get("username") or "")
+    if not EMAIL_RE.match(username):
+        raise api_error(400, "VALIDATION_ERROR", "用户登录账号不是有效邮箱，无法发送设置密码邮件")
+    invitation = _send_invitation_email(
+        request,
+        display_name=str(existing.get("display_name") or username),
+        email=username,
+        user_id=user_id,
+    )
+    _record_user_audit(
+        request,
+        action="invitation_resent",
+        actor_id=str(user["id"]),
+        user_id=user_id,
+        payload={"invitation_email_sent": invitation.get("invitation_email_sent")},
+    )
+    return envelope(
+        {"user_id": user_id, "username": username, **invitation},
+        get_trace_id(request),
+    )
+
+
+@router.post("/{user_id}/reset-password")
+def reset_user_password(
+    user_id: str,
+    request: Request,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    """Send a password-reset email to a user who forgot their password.
+
+    Unlike resend-invitation (which only targets users who never configured a
+    password), this works for accounts that already have a local password.
+    The old password stays usable until the user completes the emailed reset,
+    so a failed email delivery never locks the account out.
+    """
+    require_permissions(user, {USER_MANAGE_PERMISSION})
+    existing = _find_user_summary(request, user_id)
+    if existing is None:
+        raise api_error(404, "NOT_FOUND", "User not found")
+    username = str(existing.get("username") or "")
+    if not EMAIL_RE.match(username):
+        raise api_error(
+            400,
+            "VALIDATION_ERROR",
+            "用户登录账号不是有效邮箱，无法发送重置密码邮件",
+        )
+    invitation = _send_invitation_email(
+        request,
+        display_name=str(existing.get("display_name") or username),
+        email=username,
+        purpose=PASSWORD_RESET_PURPOSE,
+        user_id=user_id,
+    )
+    _record_user_audit(
+        request,
+        action="password_reset_requested",
+        actor_id=str(user["id"]),
+        user_id=user_id,
+        payload={"password_reset_email_sent": invitation.get("invitation_email_sent")},
+    )
+    return envelope(
+        {
+            "user_id": user_id,
+            "username": username,
+            "password_reset_requested": True,
+            **invitation,
+        },
+        get_trace_id(request),
+    )
 
 
 @router.patch("/{user_id}")
@@ -317,21 +491,29 @@ def patch_user(
 ) -> dict[str, Any]:
     require_permissions(user, {USER_MANAGE_PERMISSION})
     updates = payload.model_dump(exclude_unset=True)
+    if "password" in updates:
+        raise api_error(
+            400,
+            "VALIDATION_ERROR",
+            "管理员不能在后台直接设置密码，请通过邮件邀请用户自行设置",
+        )
+    existing = _find_user_summary(request, user_id)
+    if existing is None:
+        raise api_error(404, "NOT_FOUND", "User not found")
     if "display_name" in updates:
         updates["display_name"] = _ensure_non_blank(updates["display_name"], "display_name")
     if "mobile" in updates:
         updates["mobile"] = _normalize_mobile(updates["mobile"])
-    if "password" in updates:
-        updates["password"] = _ensure_non_blank(updates["password"], "password")
     if "username" in updates:
-        updates["username"] = _ensure_non_blank(updates["username"], "username")
+        # 登录账号创建后不可修改；历史非邮箱账号也保持原样。值未变化时直接忽略。
+        next_username = str(updates["username"] or "").strip().lower()
+        if next_username != str(existing.get("username") or "").strip().lower():
+            raise api_error(400, "VALIDATION_ERROR", "登录账号创建后不可修改")
+        updates.pop("username")
     if "roles" in updates:
         _ensure_roles(request, updates["roles"])
     if "status" in updates:
         _ensure_enum(updates["status"], USER_STATUSES, "user status")
-    existing = _find_user_summary(request, user_id)
-    if existing is None:
-        raise api_error(404, "NOT_FOUND", "User not found")
     if "roles" in updates or "status" in updates:
         user_role_overrides = {user_id: updates["roles"]} if "roles" in updates else None
         ensure_authorization_managers_remain(

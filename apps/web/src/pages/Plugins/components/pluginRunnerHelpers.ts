@@ -1,4 +1,5 @@
 export type AiExecutorRunnerFormValues = {
+  attestation_status?: 'active' | 'pending' | 'revoked';
   claude_command?: string;
   codex_command?: string;
   deployment_capability?: boolean;
@@ -16,6 +17,7 @@ export type AiExecutorRunnerFormValues = {
   runner_token?: string;
   status: string;
   target_os?: string;
+  trust_boundary_id?: string;
   trust_domain?: 'coding' | 'deployment' | 'verification';
   workspace_roots?: string;
 };
@@ -33,6 +35,32 @@ const aiExecutorCommandFieldByType = new Map([
   ['hermes', 'hermes_command'],
   ['openclaw', 'openclaw_command'],
 ] as const);
+
+const runnerVisualMetadataKeys = new Set([
+  'executor_commands',
+  'install_mode',
+  'package_arch',
+  'target_os',
+]);
+
+const runnerRuntimeMetadataKeys = new Set([
+  'capabilities',
+  'command_allowlist',
+  'command_allowlist_enforced',
+  'command_shell_disabled',
+  'executors',
+  'instruction_passed_via_stdin',
+  'package_version',
+  'pid',
+  'process_group_isolation',
+  'python',
+  'safety',
+  'server_high_risk_approval_required',
+  'shell_disabled',
+  'terminate_process_tree_on_timeout',
+  'workspace_roots',
+  'workspace_roots_enforced',
+]);
 
 export const aiExecutorRunnerTargetOsOptions = [
   { label: 'Linux', value: 'linux' },
@@ -109,6 +137,14 @@ export function runnerExecutorCommandsFromMetadata(metadata: Record<string, unkn
     Array.from(aiExecutorCommandFieldByType.keys())
       .map((executorType) => [executorType, runnerStringValue(commands[executorType])] as const)
       .filter(([, command]) => Boolean(command)),
+  );
+}
+
+export function runnerCustomMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(metadata ?? {}).filter(
+      ([key]) => !runnerVisualMetadataKeys.has(key) && !runnerRuntimeMetadataKeys.has(key),
+    ),
   );
 }
 

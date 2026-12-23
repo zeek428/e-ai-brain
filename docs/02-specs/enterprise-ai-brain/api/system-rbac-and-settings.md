@@ -226,6 +226,8 @@ Task 3 提供最小可用角色治理接口，用于系统管理员维护角色�
 - `PUT /api/system/roles/{role_id}/permissions`：`{"permission_codes": ["task.read"]}`，整体替换角色权限。
 - `PUT /api/system/roles/{role_id}/menus`：`{"menu_codes": ["task", "task.center"]}`，整体替换角色菜单授权。
 - `PUT /api/system/roles/{role_id}/scopes` 与 `PUT /api/users/{user_id}/scopes`：`{"scopes": [{"scope_type": "product", "scope_id": "product_alpha", "access_level": "write"}]}`，整体替换范围授权。
+- `DELETE /api/system/roles/{role_id}`：删除自定义角色并清理角色权限、菜单、范围授权；`is_system=true` 的系统预置角色返回 `409 SYSTEM_ROLE_PROTECTED`，仍被 active `user_roles` 占用的角色返回 `409 ROLE_IN_USE`，响应 `detail` 附带 `active_user_count` 与 `assigned_users` 便于定位占用用户；删除操作写入 `role.deleted` 角色变更事件和 `system.role.deleted` 审计事件，系统角色只能停用/启用，不允许删除。
+- `GET /api/system/roles` 附加 `active_user_count`（启用占位用户数，仅数量，不返回用户明细）；`GET /api/system/roles/{role_id}` 仍附带 `active_user_count` 与占用用户数；占用用户明细改由独立的 `GET /api/system/roles/{role_id}/users` 接口分页返回（`role`、`items`、`assigned_total`、`available_users`、`total`、`page`、`page_size`），支持 `page`、`page_size`、`keyword` 筛选；`POST /api/system/roles/{role_id}/users` 按 `user_ids` 批量分配该角色（`available_users` 仅返回启用账号，保留用户已有其他角色，停用或不可分配角色拒绝分配），`POST /api/system/roles/{role_id}/users/remove` 按 `user_ids` 批量移除该角色。分配/移除要求具备 `system.roles.manage` 或 `system.users.manage` 任一权限（`require_any_permission`），并受最后一个管理员保护，每个受影响用户写入一条 `user.roles_updated` 审计事件（`payload.action=assigned/removed`、`source=role_assignment`）。
 - `PUT /api/users/{user_id}/roles`：`{"role_codes": ["developer"]}`，整体替换用户角色授权。
 
 新增错误码：
@@ -236,7 +238,8 @@ Task 3 提供最小可用角色治理接口，用于系统管理员维护角色�
 | `MENU_CODE_EXISTS` | 409 | 菜单 `code` 已存在。 |
 | `MENU_HAS_CHILDREN` | 409 | 菜单存在子菜单，不允许直接删除。 |
 | `MENU_PARENT_NOT_FOUND` | 400 | 指定父级菜单不存在或不可用。 |
-| `SYSTEM_ROLE_PROTECTED` | 409 | 系统角色不可执行当前破坏性操作，当前主要用于拒绝停用系统角色。 |
+| `SYSTEM_ROLE_PROTECTED` | 409 | 系统角色不可执行当前破坏性操作，用于拒绝停用或删除系统角色。 |
+| `ROLE_IN_USE` | 409 | 自定义角色仍被用户占用，需先在用户管理中撤销该角色后再删除。 |
 | `SYSTEM_MENU_PROTECTED` | 409 | 系统菜单不可删除。 |
 | `DINGTALK_UNBIND_LOGIN_LOCKOUT_RISK` | 409 | 解除外部身份后用户没有其它可用登录方式。 |
 | `EXTERNAL_IDENTITY_NOT_FOUND` | 404 | 外部身份绑定记录不存在。 |

@@ -29,7 +29,15 @@ type RemoteListResult<Row> = {
   total: number;
 };
 
+export type BugAssigneeCandidate = {
+  displayName: string;
+  id: string;
+  username: string;
+};
+
 export type BugListQuery = RemoteListQuery & {
+  assignee?: string;
+  createdBy?: string;
   module?: string;
   severity?: string;
   status?: string;
@@ -54,19 +62,9 @@ export type BugBatchUpdateResult = {
 };
 
 export type BugPromoteAiTaskResult = {
-  start?: {
-    current_step?: string;
-    executor_task_id?: string;
-    runner_id?: string;
-    status?: string;
-  } | null;
-  task: {
-    current_step?: string;
-    id: string;
-    status: string;
-    task_type: string;
-    title?: string;
-  };
+  assessment_url: string;
+  created: boolean;
+  requirement_id: string;
 };
 
 export type BugImageUploadSource = 'clipboard' | 'file_picker';
@@ -112,6 +110,7 @@ export type BugMutationPayload = {
 export type BugListItem = {
   assignee?: string | null;
   created_at?: string;
+  created_by?: string | null;
   description?: string;
   duplicate_of_bug_id?: string | null;
   evidence?: unknown;
@@ -207,6 +206,7 @@ export function mapBugRecord(bug: BugListItem): BugRecord {
   return {
     assignee: bug.assignee ?? '-',
     createdAt: formatListDate(bug.created_at),
+    createdBy: bug.created_by ?? undefined,
     description: bug.description,
     duplicateOfBugId: bug.duplicate_of_bug_id ?? undefined,
     evidence: normalizeObjectRecord(bug.evidence),
@@ -227,6 +227,18 @@ export function mapBugRecord(bug: BugListItem): BugRecord {
   };
 }
 
+export async function fetchBugAssigneeCandidates(): Promise<BugAssigneeCandidate[]> {
+  const token = requireAccessToken();
+  const response = await apiRequest<{
+    items: Array<{ display_name: string; id: string; username: string }>;
+  }>('/api/bugs/assignee-candidates', { token });
+  return response.items.map((item) => ({
+    displayName: item.display_name,
+    id: item.id,
+    username: item.username,
+  }));
+}
+
 export async function fetchManagementBugs(): Promise<BugRecord[]> {
   const token = requireAccessToken();
   const bugs = await apiRequest<ListResponse<BugListItem>>('/api/bugs', { token });
@@ -239,6 +251,8 @@ export async function fetchManagementBugList(
 ): Promise<RemoteListResult<BugRecord>> {
   const token = requireAccessToken();
   const params = new URLSearchParams();
+  appendQueryParam(params, 'assignee', query.assignee);
+  appendQueryParam(params, 'created_by', query.createdBy);
   appendQueryParam(params, 'module', query.module);
   appendQueryParam(params, 'severity', query.severity);
   appendQueryParam(params, 'status', query.status);
@@ -361,7 +375,7 @@ export async function batchUpdateManagementBugs(
 export async function promoteBugToAiTask(bugId: string): Promise<BugPromoteAiTaskResult> {
   const token = requireAccessToken();
   return apiRequest<BugPromoteAiTaskResult>(`/api/bugs/${bugId}/promote-ai-task`, {
-    body: { auto_start: true },
+    body: {},
     method: 'POST',
     token,
   });

@@ -18,6 +18,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const ownerCandidatesResponse = () =>
+  new Response(
+    JSON.stringify({
+      data: {
+        items: [
+          { display_name: '产品负责人甲', id: 'user_owner_1', username: 'owner1@example.com' },
+          { display_name: '产品负责人乙', id: 'user_owner_2', username: 'owner2@example.com' },
+        ],
+        total: 2,
+      },
+    }),
+    { headers: { 'Content-Type': 'application/json' }, status: 200 },
+  );
+
 describe('ProductsPage', () => {
   it('renders product management filters without local example rows', async () => {
     const jsonResponse = (body: unknown) =>
@@ -33,6 +47,9 @@ describe('ProductsPage', () => {
       }
       if (path === '/api/product-versions' || path.startsWith('/api/product-versions?')) {
         return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (path === '/api/products/owner-candidates') {
+        return ownerCandidatesResponse();
       }
       throw new Error(`Unexpected fetch call: ${path}`);
     });
@@ -198,6 +215,9 @@ describe('ProductsPage', () => {
           },
         });
       }
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return ownerCandidatesResponse();
+      }
       throw new Error(`Unexpected fetch call: ${path} ${method}`);
     });
     window.localStorage.setItem('ai_brain_access_token', 'token-viewer');
@@ -320,6 +340,9 @@ describe('ProductsPage', () => {
           headers: { 'Content-Type': 'application/json' },
           status: 200,
         });
+      }
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return ownerCandidatesResponse();
       }
       throw new Error(`Unexpected fetch call: ${path} ${method}`);
     });
@@ -547,6 +570,9 @@ describe('ProductsPage', () => {
           },
         });
       }
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return ownerCandidatesResponse();
+      }
       throw new Error(`Unexpected fetch call: ${path} ${method}`);
     });
     window.localStorage.setItem('ai_brain_access_token', 'token-admin');
@@ -585,7 +611,8 @@ describe('ProductsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '新增模块' }));
     fireEvent.change(screen.getByLabelText('模块编码'), { target: { value: 'planning' } });
     fireEvent.change(screen.getByLabelText('模块名称'), { target: { value: '规划模块' } });
-    fireEvent.change(screen.getByLabelText('模块负责团队'), { target: { value: 'AI Platform' } });
+    fireEvent.mouseDown(screen.getByLabelText('模块负责人'));
+    fireEvent.click(await within(document.body).findByTitle('产品负责人甲（owner1@example.com）'));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() =>
       expect(fetchMock.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET'])).toContainEqual([
@@ -613,9 +640,8 @@ describe('ProductsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '新增相关系统' }));
     fireEvent.change(screen.getByLabelText('系统编码'), { target: { value: 'crm' } });
     fireEvent.change(screen.getByLabelText('系统名称'), { target: { value: 'CRM 系统' } });
-    fireEvent.change(screen.getByLabelText('系统负责团队'), {
-      target: { value: 'Business Platform' },
-    });
+    fireEvent.mouseDown(screen.getByLabelText('系统负责人'));
+    fireEvent.click(await within(document.body).findByTitle('产品负责人乙（owner2@example.com）'));
     expect(screen.getByLabelText('描述')).toHaveAttribute('rows', '3');
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() =>
@@ -764,6 +790,9 @@ describe('ProductsPage', () => {
           },
         });
       }
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return ownerCandidatesResponse();
+      }
       throw new Error(`Unexpected fetch call: ${path} ${method}`);
     });
     window.localStorage.setItem('ai_brain_access_token', 'token-admin');
@@ -887,6 +916,9 @@ describe('ProductsPage', () => {
           data: repositoryRecord,
         });
       }
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return ownerCandidatesResponse();
+      }
       throw new Error(`Unexpected fetch call: ${path} ${method}`);
     });
     window.localStorage.setItem('ai_brain_access_token', 'token-admin');
@@ -998,6 +1030,9 @@ describe('ProductsPage', () => {
         });
         return jsonResponse({ data: repositoryRecord });
       }
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return ownerCandidatesResponse();
+      }
       throw new Error(`Unexpected fetch call: ${path} ${method}`);
     });
     window.localStorage.setItem('ai_brain_access_token', 'token-admin');
@@ -1019,5 +1054,67 @@ describe('ProductsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(repositoryRecord.project_path).toBe('platform/ai-brain-web'));
+  });
+
+  it('selects a product owner from product owner role users when creating a product', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify({ data: body }), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    let createdProductBody: Record<string, unknown> | undefined;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      if (path === '/api/products/owner-candidates' && method === 'GET') {
+        return jsonResponse({
+          items: [
+            { display_name: '产品负责人甲', id: 'user_owner_1', username: 'owner1@example.com' },
+            { display_name: '产品负责人乙', id: 'user_owner_2', username: 'owner2@example.com' },
+          ],
+          total: 2,
+        });
+      }
+      if ((path === '/api/products' || path.startsWith('/api/products?')) && method === 'GET') {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      if (path === '/api/product-versions' && method === 'GET') {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      if (path === '/api/products' && method === 'POST') {
+        createdProductBody = JSON.parse(String(init?.body));
+        return jsonResponse({ ...createdProductBody, id: 'product_created' });
+      }
+      if (path === '/api/products/product_created/versions' && method === 'POST') {
+        return jsonResponse({ id: 'version_created', ...JSON.parse(String(init?.body)) });
+      }
+      throw new Error(`Unexpected fetch call: ${path} ${method}`);
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<ProductsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '新增产品' }));
+    const dialog = await screen.findByRole('dialog', { name: '新增产品' });
+    expect(within(dialog).getByText('负责人')).toBeInTheDocument();
+    expect(within(dialog).queryByText('负责团队')).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(within(dialog).getByLabelText('产品负责人'));
+    expect(
+      await within(document.body).findByTitle('产品负责人甲（owner1@example.com）'),
+    ).toBeInTheDocument();
+    expect(within(document.body).queryByText('AI Platform')).not.toBeInTheDocument();
+    fireEvent.click(within(document.body).getByTitle('产品负责人甲（owner1@example.com）'));
+
+    fireEvent.change(within(dialog).getByLabelText('产品编码'), {
+      target: { value: 'NEW-PRODUCT' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('产品名称'), {
+      target: { value: '新产品' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+
+    await waitFor(() => expect(createdProductBody?.owner_team).toBe('产品负责人甲'));
   });
 });

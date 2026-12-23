@@ -1,5 +1,9 @@
 import type {
   ProductContextOption,
+  ProductMemberCandidateRecord,
+  ProductMemberRecord,
+  ProductMemberRoleOption,
+  ProductOwnerCandidateRecord,
   ProductVersionOption,
 } from '../data/management';
 import { apiRequest } from './apiClient';
@@ -177,4 +181,177 @@ export async function fetchActiveProductOptions(): Promise<ProductFilterOption[]
     id: product.id,
     name: product.name,
   }));
+}
+
+type ProductOwnerCandidateListItem = {
+  display_name?: string | null;
+  id: string;
+  username?: string | null;
+};
+
+type ProductOwnerCandidateResponse = {
+  items: ProductOwnerCandidateListItem[];
+  total?: number;
+};
+
+export async function fetchProductOwnerCandidates(): Promise<ProductOwnerCandidateRecord[]> {
+  const token = requireAccessToken();
+  const response = await apiRequest<ProductOwnerCandidateResponse>(
+    '/api/products/owner-candidates',
+    { token },
+  );
+  return (response.items ?? []).map((item) => ({
+    displayName: item.display_name ?? item.username ?? item.id,
+    id: item.id,
+    username: item.username ?? item.id,
+  }));
+}
+
+type ProductMemberListItem = {
+  display_name?: string | null;
+  id?: string;
+  member_role: string;
+  member_role_label?: string;
+  product_id: string;
+  scope_id?: string;
+  scope_label?: string;
+  scope_type?: string;
+  status?: string;
+  user_id: string;
+  username?: string | null;
+};
+
+type ProductMemberCandidateListItem = {
+  display_name?: string | null;
+  id: string;
+  roles?: string[];
+  status?: string;
+  username?: string | null;
+};
+
+type ProductMemberListResponse = {
+  items: ProductMemberListItem[];
+  revision?: string;
+  role_options?: ProductMemberRoleOption[];
+  total?: number;
+};
+
+type ProductMemberCandidateResponse = {
+  items: ProductMemberCandidateListItem[];
+  minimum_keyword_length?: number;
+  role_options?: ProductMemberRoleOption[];
+  total?: number;
+};
+
+export type ProductMemberMutationPayload = {
+  member_role: string;
+  scope_id?: string;
+  scope_type?: string;
+  user_id: string;
+};
+
+function normalizeActiveInactiveStatus(status?: string): 'active' | 'inactive' {
+  return status === 'inactive' ? 'inactive' : 'active';
+}
+
+function mapProductMemberRecord(member: ProductMemberListItem): ProductMemberRecord {
+  return {
+    displayName: member.display_name ?? member.username ?? member.user_id,
+    id:
+      member.id ??
+      [
+        member.product_id,
+        member.user_id,
+        member.member_role,
+        member.scope_type ?? 'product',
+        member.scope_id ?? '*',
+      ].join(':'),
+    memberRole: member.member_role,
+    memberRoleLabel: member.member_role_label ?? member.member_role,
+    productId: member.product_id,
+    scopeId: member.scope_id ?? '*',
+    scopeLabel:
+      member.scope_label ?? (member.scope_id === '*' ? '整个产品' : member.scope_id ?? '整个产品'),
+    scopeType: member.scope_type ?? 'product',
+    status: normalizeActiveInactiveStatus(member.status),
+    userId: member.user_id,
+    username: member.username ?? member.user_id,
+  };
+}
+
+function mapProductMemberCandidateRecord(
+  candidate: ProductMemberCandidateListItem,
+): ProductMemberCandidateRecord {
+  return {
+    displayName: candidate.display_name ?? candidate.username ?? candidate.id,
+    id: candidate.id,
+    roles: candidate.roles ?? [],
+    status: normalizeActiveInactiveStatus(candidate.status),
+    username: candidate.username ?? candidate.id,
+  };
+}
+
+export async function fetchProductMembers(productId: string): Promise<{
+  items: ProductMemberRecord[];
+  revision: string;
+  roleOptions: ProductMemberRoleOption[];
+}> {
+  const token = requireAccessToken();
+  const members = await apiRequest<ProductMemberListResponse>(
+    `/api/products/${productId}/members`,
+    { token },
+  );
+  return {
+    items: members.items.map(mapProductMemberRecord),
+    revision: members.revision ?? '',
+    roleOptions: members.role_options ?? [],
+  };
+}
+
+export async function fetchProductMemberCandidates(productId: string, keyword?: string): Promise<{
+  items: ProductMemberCandidateRecord[];
+  minimumKeywordLength: number;
+  roleOptions: ProductMemberRoleOption[];
+}> {
+  const token = requireAccessToken();
+  const query = new URLSearchParams();
+  const normalizedKeyword = keyword?.trim();
+  if (normalizedKeyword) {
+    query.set('keyword', normalizedKeyword);
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const candidates = await apiRequest<ProductMemberCandidateResponse>(
+    `/api/products/${productId}/member-candidates${suffix}`,
+    { token },
+  );
+  return {
+    items: candidates.items.map(mapProductMemberCandidateRecord),
+    minimumKeywordLength: candidates.minimum_keyword_length ?? 0,
+    roleOptions: candidates.role_options ?? [],
+  };
+}
+
+export async function replaceProductMembers(
+  productId: string,
+  members: ProductMemberMutationPayload[],
+  expectedRevision?: string,
+): Promise<{
+  items: ProductMemberRecord[];
+  revision: string;
+  roleOptions: ProductMemberRoleOption[];
+}> {
+  const token = requireAccessToken();
+  const result = await apiRequest<ProductMemberListResponse>(
+    `/api/products/${productId}/members`,
+    {
+      body: { expected_revision: expectedRevision, members },
+      method: 'PUT',
+      token,
+    },
+  );
+  return {
+    items: result.items.map(mapProductMemberRecord),
+    revision: result.revision ?? '',
+    roleOptions: result.role_options ?? [],
+  };
 }

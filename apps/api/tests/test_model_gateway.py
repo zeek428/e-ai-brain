@@ -5,10 +5,116 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 import app.services.model_gateway as model_gateway_service
+from app.core.store import MemoryStore
 from app.main import app
+from app.services.model_gateway import call_model_gateway_for_json_object
 from app.services.model_gateway_listing import list_model_gateway_configs_response
+from app.services.model_gateway_task_io import model_gateway_messages
+from tests.requirement_fixtures import seed_accepted_assessment_provenance
 
 client = TestClient(app)
+
+
+def test_requirement_assessment_gateway_message_requires_non_empty_summary() -> None:
+    messages = model_gateway_messages(
+        code_review_payload=None,
+        task={
+            "id": "assessment-runner-task",
+            "input_json": {
+                "assessment_execution_id": "assessment-execution",
+                "requirement_id": "requirement-1",
+            },
+            "input_payload": {
+                "assessment_execution_id": "assessment-execution",
+            },
+            "product_context": {"product_id": "product-1"},
+            "requirement_snapshot": {"id": "requirement-1", "title": "评估需求"},
+            "task_type": "requirement_assessment",
+            "title": "Requirement assessment: requirement-1",
+        },
+    )
+
+    payload = json.loads(messages[1]["content"])
+
+    assert payload["expected_output_schema"]["summary"] == "non-empty string"
+    assert "summary" in messages[0]["content"]
+
+
+def test_structured_json_gateway_call_accepts_a_planner_schema_without_task_specific_fields() -> (
+    None
+):
+    store = MemoryStore()
+    store.model_gateway_configs["gateway-1"] = {
+        "id": "gateway-1",
+        "api_key": "sk-planner-test",
+        "base_url": "https://planner.example.com/v1",
+        "default_chat_model": "planner-model",
+        "is_default": True,
+        "provider": "openai_compatible",
+        "status": "active",
+        "timeout_seconds": 9,
+    }
+    requests: list[dict] = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "work_items": [{"id": "design"}],
+                                        "dependencies": [],
+                                    }
+                                )
+                            }
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12},
+                }
+            ).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(
+            {
+                "body": json.loads(request.data.decode()),
+                "timeout": timeout,
+                "url": request.full_url,
+            }
+        )
+        return FakeResponse()
+
+    output, log = call_model_gateway_for_json_object(
+        store,
+        purpose="rd_collaboration_work_item_planning",
+        messages=[{"role": "system", "content": "return a plan"}],
+        opener=fake_urlopen,
+    )
+
+    assert output == {"work_items": [{"id": "design"}], "dependencies": []}
+    assert requests == [
+        {
+            "body": {
+                "messages": [{"role": "system", "content": "return a plan"}],
+                "model": "planner-model",
+                "response_format": {"type": "json_object"},
+                "temperature": 0.2,
+            },
+            "timeout": 9,
+            "url": "https://planner.example.com/v1/chat/completions",
+        }
+    ]
+    assert log | {"purpose": "rd_collaboration_work_item_planning", "status": "succeeded"} == log
+    assert "prompt" not in log
+    assert "output" not in log
 
 
 def auth_headers(username: str = "admin@example.com", password: str = "admin123") -> dict[str, str]:
@@ -45,6 +151,7 @@ def create_draft_design_task(headers: dict[str, str]) -> dict[str, str]:
         },
         headers=headers,
     ).json()["data"]
+    seed_accepted_assessment_provenance(app.state.store, requirement)
     client.post(f"/api/requirements/{requirement['id']}/approve", json={}, headers=headers)
     task = client.post(
         f"/api/requirements/{requirement['id']}/generate-task",
@@ -152,23 +259,46 @@ def test_ai_task_explicit_deterministic_start_bypasses_executor_policy(monkeypat
         },
         headers=headers,
     ).json()["data"]
+    app.state.store.rd_executor_profiles["gateway-codex-profile"] = {
+        "id": "gateway-codex-profile",
+        "executor_type": "codex",
+        "runner_id": runner["id"],
+        "status": "active",
+    }
     policy = client.post(
         "/api/delivery/rd-task-executor-policies",
         json={
-            "executor_type": "codex",
-            "instruction_template": "处理任务 {{task_id}}",
             "name": "产品设计任务走 Runner",
-            "output_contract": {"summary": "string"},
-            "priority": 1,
+            "brain_app_id": "rd_brain",
             "product_id": product_id,
-            "runner_id": runner["id"],
             "status": "active",
-            "task_type": "product_detail_design",
-            "timeout_seconds": 600,
-            "workspace_root": "/tmp",
+            "matching_config": {
+                "task_types": ["product_detail_design"],
+                "execution_role_code": "developer",
+            },
+            "assessment_config": {
+                "instruction_template": "处理任务 {{task_id}}",
+                "output_contract": {"summary": "string"},
+            },
+            "iteration_config": {},
+            "delivery_target": "ready_for_release",
+            "team_config": {"required_role_codes": ["developer"]},
+            "autonomy_config": {"timeout_seconds": 600},
+            "quality_gate_config": {},
+            "git_config": {"workspace_root": "/tmp"},
+            "experience_reuse_config": {},
+            "deployment_config": {},
+            "role_bindings": [
+                {
+                    "role_code": "developer",
+                    "actor_mode": "ai",
+                    "primary_executor_profile_id": "gateway-codex-profile",
+                    "status": "active",
+                }
+            ],
         },
         headers=headers,
-    ).json()["data"]
+    ).json()["data"]["policy"]
 
     response = client.post(
         f"/api/ai-tasks/{task['task_id']}/start",
@@ -858,11 +988,7 @@ def test_model_gateway_config_test_allows_chat_only_without_embedding_model(monk
             return json.dumps(
                 {
                     "choices": [
-                        {
-                            "message": {
-                                "content": json.dumps({"ok": True}, ensure_ascii=False)
-                            }
-                        }
+                        {"message": {"content": json.dumps({"ok": True}, ensure_ascii=False)}}
                     ],
                     "usage": {"completion_tokens": 1, "prompt_tokens": 2, "total_tokens": 3},
                 },
@@ -929,11 +1055,7 @@ def test_model_gateway_config_test_allows_chat_only_with_partial_embedding_confi
             return json.dumps(
                 {
                     "choices": [
-                        {
-                            "message": {
-                                "content": json.dumps({"ok": True}, ensure_ascii=False)
-                            }
-                        }
+                        {"message": {"content": json.dumps({"ok": True}, ensure_ascii=False)}}
                     ],
                     "usage": {"completion_tokens": 1, "prompt_tokens": 2, "total_tokens": 3},
                 },

@@ -459,7 +459,8 @@ class PostgresUserRepository:
         if "password" in updates:
             fields.append("password_hash = %s")
             values.append(hash_password(updates["password"]))
-            fields.append("password_login_enabled = true")
+            if "password_login_enabled" not in updates:
+                fields.append("password_login_enabled = true")
         if "password_login_enabled" in updates:
             fields.append("password_login_enabled = %s")
             values.append(bool(updates["password_login_enabled"]))

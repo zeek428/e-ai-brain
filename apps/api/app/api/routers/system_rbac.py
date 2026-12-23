@@ -15,6 +15,7 @@ from app.core.listing import (
     sort_list_items,
 )
 from app.core.trace import envelope, get_trace_id
+from app.services.operational_records import record_audit_event
 from app.services.product_config_context import list_product_records, runtime_repository
 from app.services.rbac_matrix import (
     build_rbac_policy_matrix,
@@ -128,6 +129,10 @@ class UserRoleGrantRequest(BaseModel):
     role_codes: list[str] = Field(default_factory=list)
 
 
+class RoleUserAssignmentRequest(BaseModel):
+    user_ids: list[str] = Field(default_factory=list)
+
+
 class RoleRiskPrecheckRequest(BaseModel):
     menu_codes: list[str] | None = None
     permission_codes: list[str] | None = None
@@ -187,6 +192,170 @@ def _find_user(request: Request, user_id: str) -> dict[str, Any] | None:
     )
 
 
+def _role_occupancy_users(
+    request: Request,
+    *,
+    role_code: str,
+    user_ids: list[str] | None = None,
+    role_user_ids_map: dict[str, list[str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Resolve the users currently holding a role into safe display summaries."""
+    repository = _authorization_repository(request)
+    if user_ids is not None:
+        resolved_ids = list(user_ids)
+    elif role_user_ids_map is not None:
+        resolved_ids = list(role_user_ids_map.get(role_code) or [])
+    else:
+        resolved_ids = list(
+            getattr(repository, "role_user_ids", lambda _code: [])(role_code) or []
+        )
+    if not resolved_ids:
+        return []
+    users = {
+        str(user.get("id")): user
+        for user in request.app.state.user_repository.list_users()
+        if user.get("id")
+    }
+    items: list[dict[str, Any]] = []
+    for user_id in sorted(dict.fromkeys(str(item) for item in resolved_ids)):
+        user = users.get(user_id)
+        if user is None:
+            items.append(
+                {
+                    "display_name": "",
+                    "id": user_id,
+                    "status": "missing",
+                    "username": "",
+                }
+            )
+            continue
+        items.append(
+            {
+                "display_name": user.get("display_name") or "",
+                "id": user_id,
+                "status": user.get("status") or "active",
+                "username": user.get("username") or "",
+            }
+        )
+    items.sort(
+        key=lambda item: (item["display_name"].lower(), item["username"].lower(), item["id"])
+    )
+    return items
+
+
+def _attach_role_occupancy_count(
+    role: dict[str, Any],
+    *,
+    occupancy_counts: dict[str, int],
+) -> dict[str, Any]:
+    return {
+        **role,
+        "active_user_count": int(occupancy_counts.get(str(role.get("code") or ""), 0)),
+    }
+
+
+def _attach_role_occupancy(
+    request: Request,
+    role: dict[str, Any],
+    *,
+    occupancy_counts: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    if occupancy_counts is not None:
+        return _attach_role_occupancy_count(role, occupancy_counts=occupancy_counts)
+    occupants = _role_occupancy_users(request, role_code=str(role.get("code") or ""))
+    return {
+        **role,
+        "active_user_count": len(occupants),
+    }
+
+
+def _role_occupancy_counts(request: Request) -> dict[str, int]:
+    repository = _authorization_repository(request)
+    loader = getattr(repository, "role_user_counts", None)
+    if callable(loader):
+        return loader()
+    return {}
+
+
+def _record_role_assignment_audit(
+    request: Request,
+    *,
+    action: str,
+    actor_id: str,
+    role: dict[str, Any],
+    user_ids: list[str],
+) -> None:
+    """Record one `user.roles_updated` audit event per affected user.
+
+    Matches the RBAC redesign contract (`user.roles_updated` = 修改用户角色授权)
+    so role-based assignment and user-based assignment produce the same event type.
+    """
+    current_store = request.app.state.store
+    repository = getattr(current_store, "repository", None)
+    audit_repository = getattr(repository, "_audit_read_repository", None)
+    append_audit_event = getattr(audit_repository, "append_audit_event", None)
+    for user_id in user_ids:
+        event = record_audit_event(
+            current_store,
+            actor_id=actor_id,
+            event_type="user.roles_updated",
+            payload={
+                "action": action,
+                "role_code": role.get("code"),
+                "role_id": role.get("id"),
+                "source": "role_assignment",
+            },
+            subject_id=user_id,
+            subject_type="user",
+        )
+        if callable(append_audit_event):
+            append_audit_event(event)
+
+
+def _role_assigned_user_summaries(
+    request: Request,
+    *,
+    role: dict[str, Any],
+    user_ids: list[str],
+) -> list[dict[str, Any]]:
+    users = {
+        str(user.get("id")): user
+        for user in request.app.state.user_repository.list_users()
+        if user.get("id")
+    }
+    summaries: list[dict[str, Any]] = []
+    for user_id in sorted(dict.fromkeys(str(item) for item in user_ids)):
+        user = users.get(user_id)
+        summaries.append(
+            {
+                "display_name": str((user or {}).get("display_name") or ""),
+                "id": user_id,
+                "role_code": str(role.get("code") or ""),
+                "role_id": str(role.get("id") or ""),
+                "status": str((user or {}).get("status") or "missing"),
+                "username": str((user or {}).get("username") or user_id),
+            }
+        )
+    summaries.sort(
+        key=lambda item: (item["display_name"].lower(), item["username"].lower(), item["id"])
+    )
+    return summaries
+
+
+def _role_in_use_message(occupants: list[dict[str, Any]]) -> str:
+    labels = [
+        f"{item.get('display_name') or item.get('username') or item.get('id')}"
+        f" ({item.get('username') or item.get('id')})"
+        if item.get("username")
+        else str(item.get("display_name") or item.get("id"))
+        for item in occupants
+        if item.get("id")
+    ]
+    if not labels:
+        return "Role is still assigned to users"
+    return f"Role is still assigned to users: {'、'.join(labels)}"
+
+
 def _non_blank(value: str, field: str) -> str:
     if not value.strip():
         raise api_error(400, "VALIDATION_ERROR", f"{field} is required")
@@ -227,6 +396,7 @@ def _map_repository_error(exc: ValueError) -> None:
             "MENU_CODE_EXISTS",
             "MENU_HAS_CHILDREN",
             "ROLE_CODE_EXISTS",
+            "ROLE_IN_USE",
             "SYSTEM_MENU_PROTECTED",
             "SYSTEM_ROLE_PROTECTED",
         }
@@ -237,8 +407,9 @@ def _map_repository_error(exc: ValueError) -> None:
         "MENU_HAS_CHILDREN": "Menu has child resources",
         "MENU_PARENT_NOT_FOUND": "Parent menu not found",
         "ROLE_CODE_EXISTS": "Role code already exists",
+        "ROLE_IN_USE": "Role is still assigned to users",
         "SYSTEM_MENU_PROTECTED": "System menu cannot be deleted",
-        "SYSTEM_ROLE_PROTECTED": "System role cannot be disabled",
+        "SYSTEM_ROLE_PROTECTED": "System role cannot be disabled or deleted",
         "UNSUPPORTED_MENU_STATUS": "Unsupported menu status",
         "UNSUPPORTED_MENU_TYPE": "Unsupported menu type",
         "UNSUPPORTED_PERMISSION": "Unsupported permission code",
@@ -631,6 +802,7 @@ def list_roles(
     count_role_summaries = getattr(repository, "count_role_summaries", None)
     list_role_summaries_page = getattr(repository, "list_role_summaries_page", None)
     resolved_sort_by = sort_by or "sort_order"
+    occupancy_counts = _role_occupancy_counts(request)
     if callable(count_role_summaries) and callable(list_role_summaries_page):
         resolved_page = page or 1
         resolved_page_size = page_size or 10
@@ -657,7 +829,10 @@ def list_roles(
         return envelope(
             add_list_observability(
                 {
-                    "items": items,
+                    "items": [
+                        _attach_role_occupancy_count(item, occupancy_counts=occupancy_counts)
+                        for item in items
+                    ],
                     "page": resolved_page,
                     "page_size": resolved_page_size,
                     "total": int(total),
@@ -681,6 +856,10 @@ def list_roles(
         and list_text_matches(item, permission, ("permission_codes", "permissions"))
         and (not category or item.get("category") == category)
         and (not status or item.get("status") == status)
+    ]
+    items = [
+        _attach_role_occupancy_count(item, occupancy_counts=occupancy_counts)
+        for item in items
     ]
     sorted_items = sort_list_items(
         items,
@@ -761,7 +940,7 @@ def get_role(
         raise api_error(404, "NOT_FOUND", "Role not found")
     return envelope(
         {
-            **role,
+            **_attach_role_occupancy(request, role),
             "access_preview": build_role_access_preview(
                 repository,
                 role,
@@ -891,6 +1070,42 @@ def _set_role_status(
     return envelope(role, get_trace_id(request))
 
 
+@router.delete("/api/system/roles/{role_id}")
+def delete_role(
+    role_id: str,
+    request: Request,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_permissions(user, {"system.roles.manage"})
+    repository = _authorization_repository(request)
+    try:
+        deleted = repository.delete_role(
+            role_id,
+            actor_id=str(user["id"]),
+            trace_id=get_trace_id(request),
+        )
+    except ValueError as exc:
+        if str(exc) == "ROLE_IN_USE":
+            role = repository.get_role(role_id) or {}
+            occupants = _role_occupancy_users(
+                request,
+                role_code=str(role.get("code") or role_id),
+            )
+            raise api_error(
+                409,
+                "ROLE_IN_USE",
+                _role_in_use_message(occupants),
+                extra={
+                    "active_user_count": len(occupants),
+                    "assigned_users": occupants,
+                },
+            ) from exc
+        _map_repository_error(exc)
+    if deleted is None:
+        raise api_error(404, "NOT_FOUND", "Role not found")
+    return envelope({"deleted": True, "id": role_id}, get_trace_id(request))
+
+
 @router.put("/api/system/roles/{role_id}/permissions")
 def update_role_permissions(
     role_id: str,
@@ -965,6 +1180,219 @@ def update_role_scopes(
     if role is None:
         raise api_error(404, "NOT_FOUND", "Role not found")
     return envelope(role, get_trace_id(request))
+
+
+@router.get("/api/system/roles/{role_id}/users")
+def list_role_users(
+    role_id: str,
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
+    keyword: str | None = Query(default=None),
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_any_permission(user, {"system.roles.read", "system.roles.manage"})
+    repository = _authorization_repository(request)
+    role = repository.get_role(role_id)
+    if role is None:
+        raise api_error(404, "NOT_FOUND", "Role not found")
+    started_at = perf_counter()
+    assigned_ids = list(getattr(repository, "role_user_ids", lambda _code: [])(role["code"]) or [])
+    assigned_set = {str(user_id) for user_id in assigned_ids}
+    summaries = _role_assigned_user_summaries(request, role=role, user_ids=assigned_ids)
+    all_users = request.app.state.user_repository.list_users()
+    available = sorted(
+        (
+            {
+                "display_name": str(item.get("display_name") or ""),
+                "id": str(item.get("id") or ""),
+                "status": str(item.get("status") or "active"),
+                "username": str(item.get("username") or ""),
+            }
+            for item in all_users
+            if str(item.get("id") or "") not in assigned_set
+            and str(item.get("status") or "active") == "active"
+        ),
+        key=lambda item: (item["display_name"].lower(), item["username"].lower(), item["id"]),
+    )
+    if keyword and keyword.strip():
+        needle = keyword.strip().lower()
+        summaries = [
+            item
+            for item in summaries
+            if needle in item["display_name"].lower() or needle in item["username"].lower()
+        ]
+        available = [
+            item
+            for item in available
+            if needle in item["display_name"].lower() or needle in item["username"].lower()
+        ]
+    total = len(summaries)
+    start = (page - 1) * page_size
+    items = summaries[start : start + page_size]
+    filters = {"role_code": role["code"], "keyword": keyword}
+    return envelope(
+        add_list_observability(
+            {
+                "assigned_total": total,
+                "available_users": available,
+                "items": items,
+                "page": page,
+                "page_size": page_size,
+                "role": {
+                    "code": role["code"],
+                    "id": role["id"],
+                    "is_assignable": bool(role.get("is_assignable", True)),
+                    "is_system": role.get("is_system", False),
+                    "name": role.get("name") or role["code"],
+                    "status": role.get("status") or "active",
+                },
+                "total": total,
+            },
+            filters=filters,
+            list_name="role_users",
+            page=page,
+            page_size=page_size,
+            started_at=started_at,
+        ),
+        get_trace_id(request),
+    )
+
+
+@router.post("/api/system/roles/{role_id}/users")
+def assign_role_users(
+    role_id: str,
+    request: Request,
+    payload: RoleUserAssignmentRequest,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_any_permission(user, {"system.roles.manage", "system.users.manage"})
+    repository = _authorization_repository(request)
+    role = repository.get_role(role_id)
+    if role is None:
+        raise api_error(404, "NOT_FOUND", "Role not found")
+    if role.get("status") != "active":
+        raise api_error(400, "VALIDATION_ERROR", "Role is inactive")
+    if not role.get("is_assignable", True):
+        raise api_error(400, "VALIDATION_ERROR", "Role is not assignable")
+    user_ids = _unique_codes(payload.user_ids, "user_ids")
+    if not user_ids:
+        raise api_error(400, "VALIDATION_ERROR", "user_ids is required")
+    role_code = str(role["code"])
+    targets = []
+    for user_id in user_ids:
+        target = _find_user(request, user_id)
+        if target is None:
+            raise api_error(404, "NOT_FOUND", f"User not found: {user_id}")
+        current_roles = list(
+            repository.effective_permissions_for_user(target).get("role_codes") or []
+        )
+        targets.append((target, current_roles))
+    changes = [
+        (target, list(dict.fromkeys([*current_roles, role_code])))
+        for target, current_roles in targets
+        if role_code not in current_roles
+    ]
+    if changes:
+        ensure_authorization_managers_remain(
+            request,
+            user_role_overrides={str(target["id"]): roles for target, roles in changes},
+        )
+        for target, roles in changes:
+            try:
+                repository.set_user_roles(
+                    str(target["id"]),
+                    roles,
+                    actor_id=str(user["id"]),
+                    trace_id=get_trace_id(request),
+                )
+            except ValueError as exc:
+                _map_repository_error(exc)
+            request.app.state.user_repository.update_user(str(target["id"]), {"roles": roles})
+        _record_role_assignment_audit(
+            request,
+            action="assigned",
+            actor_id=str(user["id"]),
+            role=role,
+            user_ids=[str(target["id"]) for target, _roles in changes],
+        )
+    return envelope(
+        {
+            "assigned_user_ids": [str(target["id"]) for target, _roles in changes],
+            "role_code": role_code,
+            "unchanged_user_ids": [
+                str(target["id"]) for target, roles in targets if roles and role_code in roles
+            ],
+        },
+        get_trace_id(request),
+    )
+
+
+@router.post("/api/system/roles/{role_id}/users/remove")
+def remove_role_users(
+    role_id: str,
+    request: Request,
+    payload: RoleUserAssignmentRequest,
+    user: dict[str, Any] = CurrentUser,
+) -> dict[str, Any]:
+    require_any_permission(user, {"system.roles.manage", "system.users.manage"})
+    repository = _authorization_repository(request)
+    role = repository.get_role(role_id)
+    if role is None:
+        raise api_error(404, "NOT_FOUND", "Role not found")
+    user_ids = _unique_codes(payload.user_ids, "user_ids")
+    if not user_ids:
+        raise api_error(400, "VALIDATION_ERROR", "user_ids is required")
+    role_code = str(role["code"])
+    targets = []
+    for user_id in user_ids:
+        target = _find_user(request, user_id)
+        if target is None:
+            raise api_error(404, "NOT_FOUND", f"User not found: {user_id}")
+        current_roles = list(
+            repository.effective_permissions_for_user(target).get("role_codes") or []
+        )
+        targets.append((target, current_roles))
+    changes = [
+        (target, [code for code in current_roles if code != role_code])
+        for target, current_roles in targets
+        if role_code in current_roles
+    ]
+    if changes:
+        ensure_authorization_managers_remain(
+            request,
+            user_role_overrides={str(target["id"]): roles for target, roles in changes},
+        )
+        for target, roles in changes:
+            try:
+                repository.set_user_roles(
+                    str(target["id"]),
+                    roles,
+                    actor_id=str(user["id"]),
+                    trace_id=get_trace_id(request),
+                )
+            except ValueError as exc:
+                _map_repository_error(exc)
+            request.app.state.user_repository.update_user(str(target["id"]), {"roles": roles})
+        _record_role_assignment_audit(
+            request,
+            action="removed",
+            actor_id=str(user["id"]),
+            role=role,
+            user_ids=[str(target["id"]) for target, _roles in changes],
+        )
+    return envelope(
+        {
+            "removed_user_ids": [str(target["id"]) for target, _roles in changes],
+            "role_code": role_code,
+            "unchanged_user_ids": [
+                str(target["id"])
+                for target, current_roles in targets
+                if role_code not in current_roles
+            ],
+        },
+        get_trace_id(request),
+    )
 
 
 @router.get("/api/users/{user_id}/permissions")

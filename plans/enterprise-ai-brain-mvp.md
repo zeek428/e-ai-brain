@@ -1,4 +1,4 @@
-# Plan: Enterprise AI Brain MVP
+# Plan: IT AI Brain MVP
 
 > Source PRD: docs/01-prd/enterprise-ai-brain/prd.md
 

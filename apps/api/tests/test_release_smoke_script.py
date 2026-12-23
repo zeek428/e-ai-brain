@@ -62,7 +62,12 @@ def test_web_page_smoke_fails_on_network_4xx_or_5xx_responses():
 def test_full_chain_regression_script_covers_public_api_workflow():
     script_path = REPO_ROOT / "scripts" / "full_chain_regression.py"
     code_inspection_path = REPO_ROOT / "scripts" / "full_chain_regression_code_inspection.py"
+    rd_fixture_path = REPO_ROOT / "scripts" / "full_chain_regression_rd_fixture.py"
+    rd_protocol_path = (
+        REPO_ROOT / "scripts" / "full_chain_regression_rd_runner_protocol.py"
+    )
     runner_path = REPO_ROOT / "scripts" / "full_chain_regression_runner.py"
+    suites_path = REPO_ROOT / "scripts" / "full_chain_regression_suites.py"
     version_dashboard_path = REPO_ROOT / "scripts" / "full_chain_regression_version_dashboard.py"
     assert script_path.exists()
     assert script_path.stat().st_mode & 0o111
@@ -72,7 +77,13 @@ def test_full_chain_regression_script_covers_public_api_workflow():
         + "\n"
         + code_inspection_path.read_text(encoding="utf-8")
         + "\n"
+        + rd_fixture_path.read_text(encoding="utf-8")
+        + "\n"
+        + rd_protocol_path.read_text(encoding="utf-8")
+        + "\n"
         + runner_path.read_text(encoding="utf-8")
+        + "\n"
+        + suites_path.read_text(encoding="utf-8")
         + "\n"
         + version_dashboard_path.read_text(encoding="utf-8")
     )
@@ -80,10 +91,11 @@ def test_full_chain_regression_script_covers_public_api_workflow():
         "http.client",
         "/api/insights/user-feedback",
         "convert-requirement",
-        "/api/requirements/batch-schedule",
-        "/api/ai-tasks/{task_id}/start",
-        "execution_mode",
-        "deterministic",
+        "/api/requirements/{requirement_id}/assessments",
+        "/api/delivery/rd-collaboration-runs/{run_id}/plan",
+        "/api/delivery/rd-collaboration-runs/{fixture.run_id}/replan",
+        "complete_ai_work_item_via_runner_protocol(",
+        "approve_high_risk_dispatch(",
         "native_full_scan",
         "quality_gate",
         "quality_gate_failed_count",
@@ -92,7 +104,7 @@ def test_full_chain_regression_script_covers_public_api_workflow():
         "quality_gate_failed_report_count",
         "quality_gate_violation_count",
         "uncovered_bug_finding_count",
-        "uncovered_task_finding_count",
+        "uncovered_requirement_finding_count",
         "code_inspection_governance_pressure",
         "Code inspection dashboard missed governance pressure summary",
         "/api/knowledge/index-health",
@@ -117,7 +129,8 @@ def test_full_chain_regression_script_covers_public_api_workflow():
         "severe_finding_delta",
         "active_severe_finding_count",
         "covered_by_bug_count",
-        "covered_by_task_count",
+        "covered_by_requirement_count",
+        "created_requirement_ids",
         "action_label",
         "action_target_type",
         "resolution_hint",
@@ -189,6 +202,7 @@ def test_full_chain_regression_script_supports_targeted_suites():
         '"code-inspection-governance"',
         '"knowledge-index-health"',
         '"permission-visibility"',
+        '"rd-collaboration"',
         "REGRESSION_TARGETED_SUITE_NAMES",
         "run_regression_suite(",
         'suite == "all-targeted"',
@@ -197,6 +211,7 @@ def test_full_chain_regression_script_supports_targeted_suites():
         'suite == "code-inspection-governance"',
         'suite == "knowledge-index-health"',
         'suite == "permission-visibility"',
+        'suite == "rd-collaboration"',
         'StepResult("suite", suite)',
     ]:
         assert marker in content
@@ -223,7 +238,11 @@ def test_full_chain_regression_script_writes_structured_json_report():
         '"skipped_keys": skipped_keys',
         '"is_complete_chain": not skipped_keys',
         '"status": status',
-        '"steps": [{"detail": step.detail, "name": step.name} for step in steps]',
+        '"steps": [',
+        '"detail": step.detail',
+        '"name": step.name',
+        'getattr(step, "evidence", None)',
+        "for step in steps",
         'status="passed"',
         'status="failed"',
         "Full-chain regression report written to",
@@ -363,10 +382,8 @@ def test_full_chain_regression_knowledge_index_checks_are_split_from_runner():
     script_content = script_path.read_text(encoding="utf-8")
     helper_content = helper_path.read_text(encoding="utf-8")
 
-    assert (
-        "from full_chain_regression_knowledge import "
-        "validate_knowledge_index_health_quick_regression"
-    ) in script_content
+    assert "from full_chain_regression_knowledge import" in script_content
+    assert "validate_knowledge_index_health_quick_regression" in script_content
     assert "def validate_knowledge_index_health_quick_regression(" not in script_content
     assert "Knowledge index health missed readable permission scope labels" not in script_content
     assert "/api/knowledge/documents/{document_id}/retry-index" not in script_content
@@ -381,10 +398,8 @@ def test_full_chain_regression_code_inspection_checks_are_split_from_runner():
     script_content = script_path.read_text(encoding="utf-8")
     helper_content = helper_path.read_text(encoding="utf-8")
 
-    assert (
-        "from full_chain_regression_code_inspection import "
-        "validate_code_inspection_governance_quick_regression"
-    ) in script_content
+    assert "from full_chain_regression_code_inspection import" in script_content
+    assert "validate_code_inspection_governance_quick_regression" in script_content
     assert "def validate_code_inspection_governance_quick_regression(" not in script_content
     assert "version_dashboard_code_inspection_governance" not in script_content
     assert "def validate_code_inspection_governance_quick_regression(" in helper_content
@@ -418,10 +433,8 @@ def test_full_chain_regression_permission_visibility_checks_are_split_from_runne
     script_content = script_path.read_text(encoding="utf-8")
     helper_content = helper_path.read_text(encoding="utf-8")
 
-    assert (
-        "from full_chain_regression_permissions import "
-        "validate_permission_visibility_quick_regression"
-    ) in script_content
+    assert "from full_chain_regression_permissions import" in script_content
+    assert "validate_permission_visibility_quick_regression" in script_content
     assert "def validate_permission_visibility_quick_regression(" not in script_content
     assert "permission_visibility_role_preview" not in script_content
     assert "Permission diagnostics missed readable effective scope" not in script_content
@@ -442,7 +455,7 @@ def test_full_chain_regression_report_includes_suite_coverage():
         status="passed",
         steps=[module.StepResult("suite", "full")],
         suite="full",
-        task_execution_mode="deterministic",
+        task_execution_mode="simulated_runner",
     )
 
     coverage = report["coverage"]
@@ -452,6 +465,7 @@ def test_full_chain_regression_report_includes_suite_coverage():
     assert "assistant_draft_governance" in coverage["covered_keys"]
     assert "permission_visibility" in coverage["covered_keys"]
     assert coverage["covered_domain_count"] == coverage["objective_domain_count"]
+    assert report["task_execution_mode"] == "simulated_runner"
 
     dashboard_coverage = module.regression_suite_coverage("version-dashboard")
     assert dashboard_coverage["is_complete_chain"] is False
@@ -465,8 +479,30 @@ def test_full_chain_regression_report_includes_suite_coverage():
     assert "assistant_qa" in targeted_coverage["covered_keys"]
     assert "assistant_draft_governance" in targeted_coverage["covered_keys"]
     assert "permission_visibility" in targeted_coverage["covered_keys"]
+    assert "rd_collaboration" in targeted_coverage["covered_keys"]
     assert "full_chain_trace" in targeted_coverage["skipped_keys"]
     assert targeted_coverage["covered_domain_count"] > dashboard_coverage["covered_domain_count"]
+
+
+def test_full_chain_regression_report_accepts_helper_step_without_evidence():
+    module = _load_full_chain_regression_module()
+    runner_module = sys.modules["full_chain_regression_runner"]
+
+    report = module.build_regression_report(
+        api_base_url="http://api.test",
+        duration_ms=123,
+        error=None,
+        finished_at="2026-06-30T00:00:01+00:00",
+        started_at="2026-06-30T00:00:00+00:00",
+        status="passed",
+        steps=[runner_module.StepResult("runner_reliability", "passed")],
+        suite="runner-reliability",
+        task_execution_mode="simulated_runner",
+    )
+
+    assert report["steps"] == [
+        {"detail": "passed", "name": "runner_reliability"}
+    ]
 
 
 def test_full_chain_regression_slugs_are_unique_for_targeted_suites():
@@ -478,6 +514,7 @@ def test_full_chain_regression_slugs_are_unique_for_targeted_suites():
         REPO_ROOT / "scripts" / "full_chain_regression_code_inspection.py",
         REPO_ROOT / "scripts" / "full_chain_regression_knowledge.py",
         REPO_ROOT / "scripts" / "full_chain_regression_permissions.py",
+        REPO_ROOT / "scripts" / "full_chain_regression_rd_collaboration.py",
     ]
 
     first_slug = module.regression_slug()
@@ -551,11 +588,15 @@ def test_full_chain_regression_all_targeted_suite_aggregates_fast_suite_results(
         "validate_permission_visibility_quick_regression",
         suite_result("permission_visibility"),
     )
+    monkeypatch.setattr(
+        module,
+        "validate_rd_collaboration_quick_regression",
+        suite_result("rd_collaboration"),
+    )
 
     results = module.run_regression_suite(
         FakeClient(),
         suite="all-targeted",
-        task_execution_mode="deterministic",
         username="admin@example.com",
         password="admin123",
     )
@@ -569,6 +610,7 @@ def test_full_chain_regression_all_targeted_suite_aggregates_fast_suite_results(
     assert "code-inspection-governance:code_inspection_governance" in result_names
     assert "knowledge-index-health:knowledge_index_health" in result_names
     assert "permission-visibility:permission_visibility" in result_names
+    assert "rd-collaboration:rd_collaboration" in result_names
     assert called == [
         "runner-reliability",
         "version_dashboard",
@@ -577,6 +619,7 @@ def test_full_chain_regression_all_targeted_suite_aggregates_fast_suite_results(
         "code_inspection_governance",
         "knowledge_index_health",
         "permission_visibility",
+        "rd_collaboration",
     ]
 
 
@@ -726,14 +769,14 @@ def test_full_chain_regression_script_supports_version_dashboard_suite():
         "pending_code_review_reports",
         "Version dashboard missed pending-scan branch quality summary",
         "Version dashboard quick check missed code review report",
-        "Version dashboard quick check missed pending code review blocker",
+        "Version dashboard persisted Code Review report was not approved",
+        "Version dashboard quick check retained a completed code review as pending",
         "Version dashboard quick check missed Bug summary",
         "Version dashboard quick check missed Bug row",
         "Version dashboard quick check missed open Bug status count",
         "Version dashboard quick check missed Bug blocker",
         "Version dashboard next actions should prioritize blocker Bug",
         "bug_status_counts",
-        'source_type") == "code_review_report"',
         'source_type") == "bug"',
         "release_evidence_blockers",
     ]:

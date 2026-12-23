@@ -22,6 +22,38 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(padded.encode("utf-8"))
 
 
+PASSWORD_MIN_LENGTH = 8
+
+
+def password_policy_violations(password: str) -> list[str]:
+    """Return the unmet password rules for user-chosen login passwords.
+
+    Rules: at least 8 characters, plus lowercase letter, uppercase letter,
+    digit and special character (non-alphanumeric, non-whitespace).
+    """
+    violations: list[str] = []
+    if len(password) < PASSWORD_MIN_LENGTH:
+        violations.append(f"至少 {PASSWORD_MIN_LENGTH} 位")
+    if not any("A" <= character <= "Z" for character in password):
+        violations.append("英文大写字母")
+    if not any("a" <= character <= "z" for character in password):
+        violations.append("英文小写字母")
+    if not any(character.isdigit() for character in password):
+        violations.append("数字")
+    if not any(
+        not character.isalnum() and not character.isspace() for character in password
+    ):
+        violations.append("特殊字符")
+    return violations
+
+
+def password_policy_message(password: str) -> str | None:
+    violations = password_policy_violations(password)
+    if not violations:
+        return None
+    return "密码强度不足，需包含：" + "、".join(violations)
+
+
 def hash_password(password: str, salt: str | None = None, iterations: int = 210_000) -> str:
     password_salt = salt or secrets.token_urlsafe(18)
     digest = hashlib.pbkdf2_hmac(

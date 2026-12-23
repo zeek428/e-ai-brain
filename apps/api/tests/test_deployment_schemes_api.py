@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests.user_invitation_helpers import complete_password_setup
 
 client = TestClient(app)
 
@@ -100,18 +101,18 @@ def test_deployment_resource_candidates_require_scheme_management_permission():
     app.state.store.reset()
     admin_headers = auth_headers()
     username = "deployment-reader@example.com"
-    password = "deployment-reader-123"
+    password = "Deployment@Reader1"
     created = client.post(
         "/api/users",
         json={
             "display_name": "Deployment Reader",
-            "password": password,
             "roles": ["tester"],
             "username": username,
         },
         headers=admin_headers,
     )
     assert created.status_code == 200, created.text
+    complete_password_setup(client, created.json()["data"]["id"], password)
     reader_headers = login_headers(username, password)
 
     runner_targets = client.get(

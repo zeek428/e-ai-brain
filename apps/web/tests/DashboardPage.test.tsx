@@ -215,13 +215,13 @@ describe('Dashboard page', () => {
 
     expect(screen.queryByRole('heading', { level: 1, name: '欢迎' })).not.toBeInTheDocument();
     expect(screen.queryByText('欢迎使用 AI Brain')).not.toBeInTheDocument();
-    expect(screen.queryByText('从左侧菜单进入任务中心、需求交付、产品资产和运营治理。')).not.toBeInTheDocument();
-    expect(await screen.findByText('IT 团队看板')).toBeInTheDocument();
+    expect(screen.queryByText('从左侧菜单进入任务中心、需求交付、产品资产和运维治理。')).not.toBeInTheDocument();
+    expect(await screen.findByText('产品看板')).toBeInTheDocument();
     expect(screen.getByText('生成时间：2026-06-09 10:14:34')).toBeInTheDocument();
     expect(screen.queryByText(/真实数据窗口/)).not.toBeInTheDocument();
     expect(screen.queryByText(/实时刷新/)).not.toBeInTheDocument();
     expect(screen.queryByText(/57ms/)).not.toBeInTheDocument();
-    const dashboardMetrics = screen.getByRole('list', { name: '团队看板指标' });
+    const dashboardMetrics = screen.getByRole('list', { name: '产品看板指标' });
     expect(dashboardMetrics).toHaveClass('dashboard-focus-grid');
     expect(dashboardMetrics.querySelectorAll('.dashboard-focus-card')).toHaveLength(4);
     expect(screen.getByText('健康结论')).toBeInTheDocument();
@@ -269,7 +269,7 @@ describe('Dashboard page', () => {
     expect(screen.queryByText('后续阶段')).not.toBeInTheDocument();
     expect(screen.queryByText('GitLab/Jenkins/线上日志真实运营采集属于后续增强。')).not.toBeInTheDocument();
     expect(screen.queryByText('待接入')).not.toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('运营治理');
+    expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('运维治理');
     expect(screen.getByText('日志监控指标')).toBeInTheDocument();
     expect(screen.getByText('GitLab 指标')).toBeInTheDocument();
     await waitFor(() => {
@@ -285,7 +285,7 @@ describe('Dashboard page', () => {
     expect(screen.queryByText('后续阶段')).not.toBeInTheDocument();
     expect(screen.queryByText('当前预留入口，后续接入用户使用、反馈和 AI 迭代建议。')).not.toBeInTheDocument();
     expect(screen.queryByText('待接入')).not.toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('运营治理');
+    expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('运维治理');
     expect(screen.getByText('使用趋势')).toBeInTheDocument();
     await waitFor(() => {
       const paths = fetchMock.mock.calls.map(([path]) => String(path));
@@ -407,7 +407,7 @@ describe('Dashboard page', () => {
 
     render(<DashboardPage />);
 
-    expect(await screen.findByText('IT 团队看板')).toBeInTheDocument();
+    expect(await screen.findByText('产品看板')).toBeInTheDocument();
     await waitFor(() =>
       expect(fetchMock.mock.calls.map(([path]) => path)).toContain('/api/products?active_only=true&page_size=100'),
     );

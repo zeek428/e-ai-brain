@@ -415,6 +415,17 @@ GET /api/auth/providers
 }
 ```
 
+### 邮箱邀请设置密码
+
+管理员新增用户时不能设置密码；`POST /api/users` 要求登录账号为邮箱，并以 `password_login_enabled=false` 创建账户，随后按系统设置中的 SMTP 配置发送设置密码邮件。相关公开接口：
+
+```http
+POST /api/auth/password-setup/validate?token=<token>   # 校验一次性设置密码链接
+POST /api/auth/password-setup/complete                  # {"token":"<token>","new_password":"<>=8位>"}
+```
+
+`complete` 成功会启用本地密码登录并直接返回登录态（与 `/api/auth/login` 响应结构一致），同时写入 `auth.password_setup.completed` 审计；令牌无效、过期或已使用返回 401 `PASSWORD_SETUP_TOKEN_INVALID`。邀请邮件为 `multipart/alternative`（纯文本 + HTML），HTML 部分渲染可点击的「设置登录密码」按钮和完整链接。 登录密码强度规则：至少 8 位，且必须同时包含英文大写字母、英文小写字母、数字和特殊字符；不满足返回 `400 PASSWORD_POLICY_VIOLATION`（message 说明缺失项），且不消耗一次性令牌。个人中心 `PATCH /api/auth/profile` 修改 `new_password` 使用同一规则。`POST /api/users/{user_id}/resend-invitation` 可向尚未设置密码的用户重发邀请（旧链接立即失效；已配置密码返回 409 `PASSWORD_ALREADY_CONFIGURED`）。已配置密码的用户忘记密码时，管理员调用 `POST /api/users/{user_id}/reset-password` 发送「重置登录密码」邮件（`purpose=password_reset` 令牌，同样走 `/set-password` 页面；重置完成前旧密码仍可用，完成后旧密码失效）；`validate` 响应带 `purpose` 字段。配置项：`FRONTEND_BASE_URL`（邮件链接的前端地址，未配置时邮件发送结果返回 `FRONTEND_BASE_URL_NOT_CONFIGURED`）、`PASSWORD_SETUP_TOKEN_TTL_SECONDS`（默认 72 小时）。`PATCH /api/users/{user_id}` 不接受管理员设置密码，也不允许修改登录账号。
+
 ### 钉钉登录
 
 ```http
