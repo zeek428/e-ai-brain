@@ -2510,8 +2510,40 @@ def _help_screenshot_targets_from_content(root: Path) -> list[dict[str, Any]]:
     return targets
 
 
+def _help_repo_root() -> Path | None:
+    """Locate the repository root for help screenshot checks.
+
+    Runtime containers mount only ``apps/api/app`` at ``/app``, so the former
+    fixed ``parents[4]`` raised ``IndexError`` there. Walk up dynamically and
+    return ``None`` when help assets are not part of the runtime image.
+    """
+    override = os.getenv("AI_BRAIN_REPO_ROOT")
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_dir():
+            return candidate.resolve()
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "apps/web/src/pages/Help/helpContent.ts").is_file():
+            return parent
+        if (parent / "docs/08-help/assets/screenshots").is_dir():
+            return parent
+    return None
+
+
 def _help_screenshot_status() -> dict[str, Any]:
-    root = Path(__file__).resolve().parents[4]
+    root = _help_repo_root()
+    if root is None:
+        expected = _fallback_help_screenshot_targets()
+        return {
+            "coverage": {
+                "expected_count": len(expected),
+                "ready_count": 0,
+            },
+            "screenshots": [
+                {**item, "exists": False, "updated_at": None}
+                for item in expected
+            ],
+        }
     expected = _help_screenshot_targets_from_content(root) or _fallback_help_screenshot_targets()
     screenshots: list[dict[str, Any]] = []
     for item in expected:

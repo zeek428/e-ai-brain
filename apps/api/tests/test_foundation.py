@@ -973,3 +973,25 @@ def test_pgvector_migration_defines_knowledge_embedding_index():
     assert "idx_knowledge_chunks_embedding" in migrations
     assert "USING hnsw" in migrations
     assert "vector_cosine_ops" in migrations
+
+
+def test_help_screenshot_status_degrades_when_repo_root_is_absent(monkeypatch):
+    """Container runtimes only mount apps/api/app; health must not crash (IndexError)."""
+    from app.services import system_health
+
+    monkeypatch.setattr(system_health, "_help_repo_root", lambda: None)
+    status = system_health._help_screenshot_status()
+
+    assert status["coverage"]["expected_count"] >= 2
+    assert status["coverage"]["ready_count"] == 0
+    assert all(not item["exists"] for item in status["screenshots"])
+    assert all(item["updated_at"] is None for item in status["screenshots"])
+
+
+def test_help_repo_root_resolves_workspace_checkout(monkeypatch):
+    from app.services import system_health
+
+    monkeypatch.delenv("AI_BRAIN_REPO_ROOT", raising=False)
+    root = system_health._help_repo_root()
+    assert root is not None
+    assert (root / "apps/web/src/pages/Help/helpContent.ts").is_file()
