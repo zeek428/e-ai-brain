@@ -41,6 +41,9 @@ const STATUS_COLORS: Record<string, string> = {
   triaged: 'processing',
 };
 
+// 「全部」视图每类截断上限，与后端 _PENDING_REVIEW_PAGE_SIZE 保持一致。
+const TODO_TYPE_CAP = 100;
+
 export default function MyTodosPage() {
   const [items, setItems] = useState<PersonalTodoItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -54,7 +57,7 @@ export default function MyTodosPage() {
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     setError(null);
     try {
@@ -195,11 +198,9 @@ export default function MyTodosPage() {
     key: tab.key,
     label:
       tab.key === 'all'
-        ? `${tab.label}${byType.all ? ` (${byType.all})` : ''}`
+        ? `${tab.label}${total > 0 ? ` (${total})` : ''}`
         : `${tab.label}${
-            Object.entries(byType).some(([type, count]) => type === tab.key && count > 0)
-              ? ''
-              : ''
+            (byType[tab.key] ?? 0) > 0 ? ` (${byType[tab.key]})` : ''
           }`,
   }));
 
@@ -247,7 +248,7 @@ export default function MyTodosPage() {
 
       {activeType === 'all' && truncated ? (
         <Typography.Paragraph className="my-todo-truncated" type="secondary">
-          「全部」视图每类最多展示近期 {pageSize} 条，请切换到具体类型查看完整列表。
+          「全部」视图每类最多展示近期 {TODO_TYPE_CAP} 条，请切换到具体类型查看完整列表。
         </Typography.Paragraph>
       ) : null}
 
