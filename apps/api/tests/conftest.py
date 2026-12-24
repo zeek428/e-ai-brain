@@ -5,11 +5,21 @@ import os
 
 import pytest
 
-os.environ.setdefault("APP_ENV", "test")
-os.environ.setdefault("PERSISTENCE_MODE", "memory")
+# Force isolated in-memory persistence for the entire pytest session.
+# Never use setdefault here: CI/runtime containers export PERSISTENCE_MODE=postgres,
+# which would silently route unit tests to the real database and pollute it.
+os.environ["APP_ENV"] = "test"
+os.environ["PERSISTENCE_MODE"] = "memory"
 
 import app.main as main
 import app.services.model_gateway as model_gateway_service
+
+# Fail fast if settings resolution (e.g. .env override) still selects postgres.
+if main.settings.persistence_mode != "memory":
+    raise RuntimeError(
+        "Refusing to run pytest with persistence_mode="
+        f"{main.settings.persistence_mode!r}; unit tests must stay in memory mode."
+    )
 
 
 @pytest.fixture(autouse=True)
