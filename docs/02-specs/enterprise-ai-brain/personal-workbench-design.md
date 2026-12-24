@@ -52,26 +52,25 @@
 
 ## 菜单与信息架构
 
-新增一级菜单**个人工作台**，置于菜单首位（`sort_order` 小于现有最小值），路径前缀 `/my`：
+新增一级菜单**个人工作台**，置于菜单首位（`sort_order` 小于现有最小值），点击直达「我的待办」页面：
 
 ```text
-个人工作台 (/my，group)
-├── 工作台首页 (/my)                概览 + 待办统计卡 + 最近动态摘要
-├── 我的待办 (/my/todos)            统一待办列表（按类型 Tab + 筛选）
-└── 我的动态 (/my/activity)         个人操作时间线
+个人工作台 (/my/todos，page)        统一待办列表（按类型 Tab + 筛选）
 ```
+
+Phase 1 收敛为一个一级菜单，不设二级子菜单；后续如需概览卡片与个人动态，再按独立一级入口扩展。旧路径 `/my` 保留静默重定向至 `/my/todos`（兼容书签，不在菜单显示）。
 
 配套入口改造：
 
-- 右上角头像下拉菜单：新增「个人工作台」第一项，保留「个人资料」「退出登录」；`/account/profile` 路由保留（兼容），在工作台首页以卡片/链接形式暴露。
+- 右上角头像下拉菜单：新增「个人工作台」第一项，指向 `/my/todos`，保留「个人资料」「退出登录」；`/account/profile` 路由保留（兼容）。
 - 决策点：现有 `/workspace → /welcome` 历史重定向保持不变，避免影响旧书签；个人工作台使用全新 `/my` 前缀，不与历史路径冲突。
 - 待处理数量 Badge：头像角标与菜单项角标显示待办总数（P1，依赖 summary 接口轮询或页面加载时获取）。
 
-### 菜单迁移（`134_personal_workspace_menu.sql`）
+### 菜单迁移（`134_personal_workspace_menu.sql` + `135_personal_workspace_single_menu.sql`）
 
 按既有迁移模式：
 
-1. `menu_resources` 插入 group `personal`（个人工作台，icon `UserOutlined`，`menu_type='group'`，`sort_order=5`，须小于当前最小顶级节点 `workspace.dashboard` 的 10）与三个 page 节点（`personal.home`、`personal.todos`、`personal.activity`），`required_permissions='[]'`（见下节理由）。**不使用 `workspace.*` 前缀**——该命名空间已被 `workspace.read/write` 权限与 `workspace.dashboard`（团队看板）占用，语义上是团队视角，与个人视角混淆。
+1. `134` 引入 group `personal` 与 `personal.home` / `personal.todos` / `personal.activity` 节点；`135` 收敛为单一一级 page `personal`（个人工作台，icon `UserOutlined`，`path='/my/todos'`，`parent_code=NULL`，`menu_type='page'`，`sort_order=5`，须小于当前最小顶级节点 `workspace.dashboard` 的 10），并删除 `personal.home` / `personal.todos` 子菜单及其授权。`required_permissions='[]'`（见下节理由）。**不使用 `workspace.*` 前缀**——该命名空间已被 `workspace.read/write` 权限与 `workspace.dashboard`（团队看板）占用，语义上是团队视角，与个人视角混淆。
 2. `role_menu_grants` 授予全部 active 角色（`INSERT ... SELECT FROM roles WHERE status='active'`）——个人工作台是普适的个人视角；页面内敏感操作仍由各源数据的原有权限控制。注意 `snapshot_for_user` 对 admin 特判全量授予（`repositories/authorization.py`），admin 无需显式 grant（写了也无害）。
 
 ### 权限点设计（修订）
