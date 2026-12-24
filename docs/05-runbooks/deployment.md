@@ -1,8 +1,8 @@
 # 部署流程
 
-## 当前源码状态提示
+## 文档定位
 
-本 runbook 描述目标实现状态下的本地或 v1 演示部署流程。若当前 checkout 仍只有文档集，且尚未包含应用源码、`.env.example` 或 `docker-compose.yml`，请先完成基础工程初始化，再执行部署命令。
+本 runbook 描述本地开发与 v1 演示环境的 Docker Compose 部署、迁移边界及发布验收门禁。独立机器 / 生产上线（主机基线、镜像准备、非 localhost 网络、HTTPS、备份恢复、开机自启、安全加固）请见 [独立机器部署方案](standalone-deployment.md)；该方案使用 `docker-compose.prod.yml` 运行同一套 6 个服务。
 
 ## 环境定位
 
@@ -215,6 +215,8 @@ docker compose down
 
 ### 备份恢复门禁
 
+独立机器的可执行备份脚本、恢复命令与演练步骤见 [独立机器部署方案 · 备份与恢复](standalone-deployment.md#7-备份与恢复)。
+
 - [ ] PostgreSQL 备份文件存在且可恢复到隔离环境。
 - [ ] pgvector 数据恢复后知识检索 smoke test 通过。
 - [ ] Redis 不作为长期事实来源，恢复流程不得依赖 Redis 保留业务事实。
@@ -223,10 +225,10 @@ docker compose down
 ## 验证清单
 
 - [ ] `docker compose config` 通过。
-- [ ] `docker compose ps` 中 web、api、postgres、redis 均正常。
+- [ ] `docker compose ps` 中 web、api、execution-worker、postgres、redis、minio 六个服务均正常（生产编排为 `docker-compose.prod.yml`，见 [独立机器部署方案](standalone-deployment.md#5-启动与六服务验收)）。
 - [ ] `/health` 返回健康状态。
 - [ ] PostgreSQL 初始化包含 pgvector 扩展。
-- [ ] Redis 可连接。
+- [ ] Redis 可连接，`execution-worker` 日志无连接或 traceback 异常，MinIO `/minio/health/live` 可访问。
 - [ ] API 日志无启动错误。
 - [ ] Compose/PostgreSQL image 未暴露应用 initdb 迁移入口，API image/entrypoint 边界回归通过；普通迁移账本 `app_schema_migrations` 已登记且无校验和不一致，普通 API 启动未执行 `121_requirement_driven_rd_cutover.sql`，且四个派发索引 125-128 已由 repository compatibility 路径确认为 valid/ready；并发启动未因索引 advisory lock 相互等待。
 - [ ] `./scripts/release_smoke.sh` 通过，核心页面真实浏览器 smoke 无空白页、无控制台错误。
@@ -258,4 +260,4 @@ docker compose down
 - 升级路径: 以 [项目级技术规格](../02-specs/enterprise-ai-brain/spec.md)、[API 文档](../02-specs/enterprise-ai-brain/api.md) 和本 runbook 为准。
 
 ---
-最后更新: 2026-06-05
+最后更新: 2026-12-24

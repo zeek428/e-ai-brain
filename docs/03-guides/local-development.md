@@ -16,7 +16,7 @@
 
 | 工具 | 用途 |
 |------|------|
-| Docker Compose | 启动 web、api、postgres、redis。 |
+| Docker Compose | 启动 api、execution-worker、web、postgres、redis、minio 六个服务。 |
 | uv | 后端 Python 依赖和测试。 |
 | Node.js | 前端本地开发。 |
 | VS Code | 代码编辑和调试。 |
@@ -34,12 +34,16 @@ cp .env.example .env
 默认依赖来源：
 
 ```text
-pgvector/pgvector:pg16
-python:3.11-slim
-node:22-alpine
+e-ai-brain-postgres-pgvector:0.8.2-pg18-trixie  # 本地别名，对应官方 pgvector/pgvector:0.8.2-pg18-trixie
+redis:7-alpine
+minio/minio:RELEASE.2025-09-07T16-13-09Z
+python:3.11-slim                                 # api.Dockerfile 基础镜像
+node:22-alpine                                   # web.Dockerfile 基础镜像
 https://pypi.org/simple
 https://registry.npmjs.org
 ```
+
+PGVECTOR_IMAGE 是本地镜像别名而非可直接拉取的官方镜像名；独立机器部署时的镜像准备方式见 [独立机器部署方案](../05-runbooks/standalone-deployment.md#2-镜像准备)。
 
 关键变量：
 
@@ -105,12 +109,12 @@ curl http://localhost:8000/api/auth/providers
 示例：
 
 ```text
-PGVECTOR_IMAGE=<mirror>/pgvector/pgvector:pg16
-API_BASE_IMAGE=<mirror>/python:3.11-slim
-WEB_BASE_IMAGE=<mirror>/node:22-alpine
+PGVECTOR_IMAGE=<mirror>/pgvector/pgvector:0.8.2-pg18-trixie
 PIP_INDEX_URL=https://pypi.example.com/simple
 NPM_CONFIG_REGISTRY=https://registry.example.com
 ```
+
+`api`、`web` 的基础镜像在 `infra/docker/api.Dockerfile` 与 `infra/docker/web.Dockerfile` 中固定为 `python:3.11-slim` / `node:22-alpine`，没有对应的环境变量；内网受限时改用 Docker Registry mirror 或在 Dockerfile 中调整基础镜像。
 
 镜像源必须等价于默认镜像，尤其是 PostgreSQL 镜像必须包含 `pgvector` 扩展。PostgreSQL 数据卷路径应以实际镜像约定为准，避免在不同主版本之间复用不兼容数据目录。
 
@@ -131,10 +135,12 @@ docker compose ps
 
 | 服务 | 职责 |
 |------|------|
-| web | React 工作台。 |
-| api | FastAPI 接口、LangGraph、模型网关、知识检索和审计。 |
+| web | React 工作台，并将 `/api/` 同源代理至 API。 |
+| api | FastAPI 接口、LangGraph、模型网关、知识检索和审计；启动时执行普通 additive 迁移。 |
+| execution-worker | 独立执行 Worker，负责 Outbox / Inbox、部署编排与后台作业。 |
 | postgres | 业务数据、知识文档、pgvector 向量。 |
 | redis | 队列、临时状态、限流和短期缓存。 |
+| minio | 知识文档上传资产的 S3 兼容对象存储，数据落在 `minio_data` 卷。 |
 
 当前 API 本地开发运行时默认使用 PostgreSQL（`PERSISTENCE_MODE=postgres`）。`PERSISTENCE_MODE` 未设置时也按 postgres 处理；除 `APP_ENV=test/testing/pytest` 外，显式配置 `PERSISTENCE_MODE=memory` 会在后端启动时 fail fast。进程内 `MemoryStore` 仅作为自动化测试 helper 使用，不作为 FastAPI 本地开发模式。
 
@@ -278,4 +284,4 @@ v1 建议初始化：
 - 审计查询按 `ai_task_id`、`event_type`、`created_at` 建索引；`trace_id` 用于 API 请求日志定位。
 
 ---
-最后更新: 2026-05-27
+最后更新: 2026-12-24

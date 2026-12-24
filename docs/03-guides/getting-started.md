@@ -67,7 +67,7 @@ docker compose up -d --build
 curl http://localhost:8000/health
 ```
 
-预期 API 返回健康状态。默认端口为：API `8000`、Web `5173`、PostgreSQL `5432`、Redis `6379`。
+预期 API 返回健康状态。默认端口为：API `8000`、Web `5173`、PostgreSQL `5432`、Redis `6379`、MinIO API `9000`、MinIO Console `9001`；同时会启动独立的 `execution-worker` 容器（无对外端口）。独立机器部署请使用 [独立机器部署方案](../05-runbooks/standalone-deployment.md)。
 
 ## 常见问题
 
@@ -90,4 +90,4 @@ curl http://localhost:8000/health
 - 需求、技术、接口或测试问题: 先查看项目级 PRD/spec/API/test-case。
 
 ---
-最后更新: 2026-05-29
+最后更新: 2026-12-24

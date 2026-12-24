@@ -7,6 +7,7 @@
 ## [Unreleased]
 
 ### Changed
+- 新增独立机器 / 生产部署方案（`docs/05-runbooks/standalone-deployment.md`）与 `docker-compose.prod.yml`：与本地编排共用 `name: e-ai-brain` 与 `postgres_data` / `minio_data` 命名卷，全部服务补 `restart: unless-stopped` 与 `json-file` 日志轮转，`api`/`postgres`/`redis`/`minio` 配置健康检查（`api` 断言 `/health` 的 `status == "ok"`），端口仅绑定 `127.0.0.1` 由反向代理提供 HTTPS；同步更新快速开始、本地开发、部署、监控、文档索引与 README 的服务清单、镜像别名与链接；`.env.example` 补齐 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`。
 - 角色管理支持查看与分配角色占用用户：角色列表只返回 `active_user_count`（不展开用户明细），操作列新增「分配用户 (N)」入口进入独立页面 `/system/roles/{role_id}/users`，该页分页展示占用用户、支持按名称/账号搜索、批量分配系统启用账号到角色或移除用户；新增 `GET/POST /api/system/roles/{role_id}/users` 与 `POST /api/system/roles/{role_id}/users/remove`（分配需角色启用且可分配、仅可选择启用账号，分配保留用户既有其他角色并受最后一个管理员保护，写入 `user.roles_updated` 审计）；删除被占用角色时 `409 ROLE_IN_USE` 响应附带具体占用用户名。同步更新 API 规格、帮助中心与截图。
 - 角色管理支持删除自定义角色：新增 `DELETE /api/system/roles/{role_id}`，系统预置角色返回 `SYSTEM_ROLE_PROTECTED`，仍被 active 用户占用的角色返回 `ROLE_IN_USE`；删除时清理角色权限、菜单和范围授权并写入 `role.deleted` 角色变更事件与 `system.role.deleted` 审计。角色管理页操作列增加「删除」入口（系统角色禁用），系统角色只能停用/启用。同步更新 API 规格与帮助中心。
 - 角色管理页改为多页签布局：默认首页签「角色定义」承载角色查询与列表（新增、编辑、复制、角色配置、范围、启停、详情），第二个页签「角色权限与范围预览」承载范围覆盖预览与权限审计矩阵，第三个页签「用户权限诊断」承载用户权限诊断表单与结果；支持 `/system/roles?tab=preview`、`/system/roles?tab=diagnostics` 直达对应页签，面包屑统一由页面容器渲染为「系统管理 / 角色管理」。帮助中心与角色管理截图同步更新。

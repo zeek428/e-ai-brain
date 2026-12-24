@@ -96,6 +96,7 @@ React + TypeScript + Ant Design Pro
 ├── infra/                   # Docker 镜像和基础设施文件
 ├── scripts/                 # 巡检、回归、生产就绪等脚本
 ├── docker-compose.yml       # 本地完整开发栈
+├── docker-compose.prod.yml  # 独立机器 / 生产运行编排（回环端口、健康检查、重启与日志轮转）
 ├── AGENTS.md                # AI 编码助手项目级工作约定
 └── CLAUDE.md                # Claude/Codex 文档阅读入口
 ```
@@ -201,7 +202,8 @@ npm run build
 | [docs/02-specs/enterprise-ai-brain/api.md](docs/02-specs/enterprise-ai-brain/api.md) | API 契约入口。 |
 | [docs/02-specs/enterprise-ai-brain/test-case.md](docs/02-specs/enterprise-ai-brain/test-case.md) | 测试用例和验收映射入口。 |
 | [docs/03-guides/local-development.md](docs/03-guides/local-development.md) | 本地开发指南。 |
-| [docs/05-runbooks/deployment.md](docs/05-runbooks/deployment.md) | 部署 runbook。 |
+| [docs/05-runbooks/deployment.md](docs/05-runbooks/deployment.md) | 本地与 v1 演示部署 runbook、数据库迁移边界与发布门禁。 |
+| [docs/05-runbooks/standalone-deployment.md](docs/05-runbooks/standalone-deployment.md) | 独立机器 / 生产部署方案：主机基线、镜像、网络与 HTTPS、备份恢复、运维与安全加固。 |
 | [docs/06-standards/security.md](docs/06-standards/security.md) | 安全规范。 |
 | [docs/08-help/README.md](docs/08-help/README.md) | 用户帮助文档、操作手册和截图维护规范。 |
 | [docs/changelog.md](docs/changelog.md) | 变更日志。 |

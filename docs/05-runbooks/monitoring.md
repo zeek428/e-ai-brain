@@ -21,8 +21,10 @@ v1 监控以本地和测试环境可诊断为目标，确保 web、api、Postgre
 Docker Compose services
   ├─ web logs
   ├─ api logs
+  ├─ execution-worker logs
   ├─ postgres logs / health
-  └─ redis logs / health
+  ├─ redis logs / health
+  └─ minio logs / health
         │
         ▼
 本地排查：docker compose ps/logs + /health + audit_events
@@ -41,7 +43,9 @@ Docker Compose services
 | Web 容器状态 | React 工作台是否运行 | 容器退出或页面不可访问。 |
 | PostgreSQL 状态 | 数据库连接和 pgvector 可用性 | 连接失败或迁移失败。 |
 | Redis 状态 | 缓存/队列依赖可用性 | 连接失败。 |
-| 磁盘空间 | PostgreSQL 数据卷空间 | 测试/生产环境按容量阈值告警。 |
+| execution-worker 状态 | Outbox / Inbox 与部署编排 Worker 存活 | 容器退出或持续重启。 |
+| MinIO 状态 | 知识上传对象存储可用性 | `/minio/health/live` 失败或 `minio_data` 卷不可用。 |
+| 磁盘空间 | PostgreSQL / MinIO 数据卷空间 | 测试/生产环境按容量阈值告警。 |
 
 ### 应用指标
 
@@ -163,4 +167,4 @@ v1 本地环境不强制配置外部告警。测试/生产环境建议按以下�
 - 接入统一 trace 后，可将 API 请求日志、运行日志和审计事件通过 trace_id 关联；当前审计事件主要通过 ai_task_id、event_type 和 created_at 排查。
 
 ---
-最后更新: 2026-05-27
+最后更新: 2026-12-24
