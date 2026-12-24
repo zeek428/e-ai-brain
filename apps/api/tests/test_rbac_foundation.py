@@ -690,3 +690,31 @@ def test_postgres_authorization_treats_admin_as_all_permissions_and_menus():
     assert "FROM menu_resources" in source
     assert 'role_code == "admin"' in source
     assert "LAST_ADMIN_PERMISSION_PROTECTED" not in source
+
+
+AI_WORKSPACE_GRANT_SCOPE_MIGRATION = Path(
+    "app/db/migrations/137_ai_workspace_grant_scope.sql"
+)
+
+
+def test_ai_workspace_group_only_granted_to_assistant_capable_roles():
+    resources = {item["code"]: item for item in COMPATIBILITY_MENU_RESOURCES}
+
+    assert resources["ai_workspace"]["menu_type"] == "group"
+    assert resources["ai_workspace"]["required_permissions"] == ["assistant.chat"]
+    assert resources["assistant.chat"]["parent_code"] == "ai_workspace"
+    assert resources["assistant.drafts"]["parent_code"] == "ai_workspace"
+    assert resources["workspace.dashboard"]["parent_code"] == "delivery"
+
+    roles_by_code = {role["code"]: role for role in ROLE_DEFINITIONS}
+    for role_code, grants in COMPATIBILITY_ROLE_MENU_GRANTS.items():
+        if "ai_workspace" in grants:
+            assert "assistant.chat" in set(roles_by_code[role_code]["permissions"]), role_code
+    for role_code in {"reviewer", "viewer"}:
+        assert "ai_workspace" not in COMPATIBILITY_ROLE_MENU_GRANTS[role_code]
+
+    sql = AI_WORKSPACE_GRANT_SCOPE_MIGRATION.read_text(encoding="utf-8")
+    assert "DELETE FROM role_menu_grants" in sql
+    assert "menu_code = 'ai_workspace'" in sql
+    assert "menu_code IN ('assistant.chat', 'assistant.drafts')" in sql
+    assert "产品研发看板" in sql

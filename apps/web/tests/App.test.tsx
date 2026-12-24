@@ -37,7 +37,7 @@ const roleCatalogEnvelope = {
         description: '只能查看有权限访问的工作台数据、任务结果、知识和看板摘要。',
         is_assignable: true,
         limitations: ['不能执行写操作、审批或配置变更。'],
-        menu_scope: ['首页产品看板', '授权业务列表'],
+        menu_scope: ['产品研发看板', '授权业务列表'],
         name: '查看者',
         permissions: ['workspace.read'],
         responsibilities: ['查看授权范围内的业务数据。'],

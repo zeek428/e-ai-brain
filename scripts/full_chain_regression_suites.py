@@ -29,7 +29,7 @@ REGRESSION_OBJECTIVE_DOMAINS: tuple[tuple[str, str], ...] = (
     ("version_dashboard", "版本总览"),
     ("release_blockers", "发布阻塞项"),
     ("full_chain_trace", "需求全链路聚合"),
-    ("team_dashboard", "产品看板"),
+    ("team_dashboard", "产品研发看板"),
     ("assistant_qa", "AI 助手问答"),
     ("permission_visibility", "权限可视化"),
     ("rd_collaboration", "需求驱动研发协作"),

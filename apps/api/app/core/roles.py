@@ -120,7 +120,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "研发任务",
             "Bug 管理",
             "运维部署",
-            "首页产品看板",
+            "产品研发看板",
         ],
         "name": "产品负责人",
         "permissions": [
@@ -177,7 +177,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "知识中心",
             "日志监控",
             "运维部署",
-            "首页产品看板",
+            "产品研发看板",
         ],
         "name": "研发负责人",
         "permissions": [
@@ -289,7 +289,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "不能执行写操作、审批或配置变更。",
             "只能读取已授权产品、任务或知识范围内的数据。",
         ],
-        "menu_scope": ["首页产品看板", "产品管理", "授权业务列表", "知识检索"],
+        "menu_scope": ["产品研发看板", "产品管理", "授权业务列表", "知识检索"],
         "name": "查看者",
         "permissions": [
             "product.read",
@@ -318,7 +318,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "不能维护系统用户、角色或模型网关密钥。",
             "不能审批需求或确认发布决策。",
         ],
-        "menu_scope": ["研发任务", "Bug 管理", "知识检索", "首页产品看板"],
+        "menu_scope": ["研发任务", "Bug 管理", "知识检索", "产品研发看板"],
         "name": "开发工程师",
         "permissions": [
             "task.read",
@@ -349,7 +349,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "不能维护系统用户、角色或模型网关密钥。",
             "不能替代发布负责人做发布确认。",
         ],
-        "menu_scope": ["研发任务", "Bug 管理", "运维部署", "首页产品看板"],
+        "menu_scope": ["研发任务", "Bug 管理", "运维部署", "产品研发看板"],
         "name": "测试负责人",
         "permissions": [
             "task.read",
@@ -385,7 +385,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "不能审批需求、发布或系统配置。",
             "只能在授权范围内验证 Bug。",
         ],
-        "menu_scope": ["研发任务", "Bug 管理", "运维部署", "首页产品看板"],
+        "menu_scope": ["研发任务", "Bug 管理", "运维部署", "产品研发看板"],
         "name": "测试人员",
         "permissions": [
             "task.read",
@@ -418,7 +418,7 @@ ROLE_DEFINITIONS: list[dict[str, Any]] = [
             "不能维护系统用户、角色或模型网关密钥。",
             "不能替代产品负责人审批需求。",
         ],
-        "menu_scope": ["研发任务", "Bug 管理", "日志监控", "运维部署", "首页产品看板"],
+        "menu_scope": ["研发任务", "Bug 管理", "日志监控", "运维部署", "产品研发看板"],
         "name": "发布负责人",
         "permissions": [
             "task.read",

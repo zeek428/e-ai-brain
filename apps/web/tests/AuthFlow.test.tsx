@@ -725,6 +725,118 @@ describe('AI Brain auth flow and routes', () => {
     expect(filteredMenu.map((item) => item.name)).toEqual(['产品看板']);
   });
 
+  it('reparents the dashboard under delivery and groups assistant pages under AI workspace', () => {
+    const menuConfig = layout({
+      initialState: {
+        currentUser: {
+          id: 'user_admin',
+          isAuthenticated: true,
+          menuTree: [
+            { code: 'personal', name: '个人工作台', path: '/my/todos' },
+            {
+              code: 'ai_workspace',
+              name: 'AI 工作台',
+              path: null,
+              children: [
+                { code: 'assistant.chat', name: 'AI 助手', path: '/assistant', children: [] },
+                {
+                  code: 'assistant.drafts',
+                  name: '草案任务台',
+                  path: '/assistant/drafts',
+                  children: [],
+                },
+              ],
+            },
+            {
+              code: 'delivery',
+              name: '需求交付',
+              path: '/delivery',
+              children: [
+                {
+                  code: 'workspace.dashboard',
+                  name: '产品研发看板',
+                  path: '/welcome',
+                  children: [],
+                },
+                {
+                  code: 'delivery.requirements',
+                  name: '需求管理',
+                  path: '/delivery/requirements',
+                  children: [],
+                },
+              ],
+            },
+          ],
+          name: '管理员',
+          role: 'admin',
+          username: 'admin@example.com',
+        },
+      },
+    });
+    const menuDataRender = menuConfig.menuDataRender as (
+      routes: Array<Record<string, unknown>>,
+    ) => Array<Record<string, unknown>>;
+
+    const filteredMenu = menuDataRender([
+      { name: '个人工作台', path: '/my/todos' },
+      { name: '产品研发看板', path: '/welcome' },
+      { name: 'AI 助手', path: '/assistant' },
+      { name: '草案任务台', path: '/assistant/drafts' },
+      {
+        name: '需求交付',
+        path: '/delivery',
+        routes: [
+          {
+            name: '需求管理',
+            path: '/delivery/requirements',
+          },
+        ],
+      },
+    ]);
+
+    expect(filteredMenu.map((item) => item.name)).toEqual(['个人工作台', 'AI 工作台', '需求交付']);
+    const delivery = filteredMenu[2] as { children?: Array<{ path?: string }>; routes?: Array<{ path?: string }> };
+    const deliveryChildren = delivery.routes ?? delivery.children ?? [];
+    expect(deliveryChildren.map((item) => item.path)).toEqual([
+      '/welcome',
+      '/delivery/requirements',
+    ]);
+    const aiWorkspace = filteredMenu[1] as { path?: string; children?: Array<{ path?: string }> };
+    expect(aiWorkspace.path).toBe('/ai-workspace');
+    expect(aiWorkspace.children?.map((item) => item.path)).toEqual([
+      '/assistant',
+      '/assistant/drafts',
+    ]);
+  });
+
+  it('does not render an empty AI workspace group when assistant pages are unauthorized', () => {
+    const menuConfig = layout({
+      initialState: {
+        currentUser: {
+          id: 'user_viewer',
+          isAuthenticated: true,
+          menuTree: [
+            { code: 'personal', name: '个人工作台', path: '/my/todos' },
+          ],
+          name: '查看者',
+          role: 'viewer',
+          username: 'viewer@example.com',
+        },
+      },
+    });
+    const menuDataRender = menuConfig.menuDataRender as (
+      routes: Array<Record<string, unknown>>,
+    ) => Array<Record<string, unknown>>;
+
+    const filteredMenu = menuDataRender([
+      { name: '个人工作台', path: '/my/todos' },
+      { name: 'AI 助手', path: '/assistant' },
+      { name: '草案任务台', path: '/assistant/drafts' },
+    ]);
+
+    expect(filteredMenu.map((item) => item.name)).toEqual(['个人工作台']);
+  });
+
   it('hides the left menu for authenticated users without granted menus', () => {
     const menuConfig = layout({
       initialState: {
