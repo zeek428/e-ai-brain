@@ -478,6 +478,7 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
     def count_requirement_summaries(
         self,
         *,
+        assignee: str | None = None,
         priority: str | None = None,
         product: str | None = None,
         product_id: str | None = None,
@@ -489,6 +490,7 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
         version_id: str | None = None,
     ) -> int:
         return self._requirement_read_repository.count_requirement_summaries(
+            assignee=assignee,
             priority=priority,
             product=product,
             product_id=product_id,
@@ -503,6 +505,7 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
     def list_requirement_summaries(
         self,
         *,
+        assignee: str | None = None,
         priority: str | None = None,
         product: str | None = None,
         product_id: str | None = None,
@@ -518,6 +521,7 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
         sort_order: str = "desc",
     ) -> list[dict[str, Any]]:
         return self._requirement_read_repository.list_requirement_summaries(
+            assignee=assignee,
             priority=priority,
             product=product,
             product_id=product_id,
@@ -531,6 +535,19 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
             offset=offset,
             sort_by=sort_by,
             sort_order=sort_order,
+        )
+
+    def list_requirement_summaries_by_assignees(
+        self,
+        *,
+        assignees: list[str],
+        statuses: set[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        return self._requirement_read_repository.list_requirement_summaries_by_assignees(
+            assignees=assignees,
+            statuses=statuses,
+            limit=limit,
         )
 
     def count_ai_task_summaries(
@@ -970,6 +987,19 @@ class PostgresSnapshotRepository(RdCollaborationReadRepository):
             offset=offset,
             sort_by=sort_by,
             sort_order=sort_order,
+        )
+
+    def list_bug_summaries_by_assignees(
+        self,
+        *,
+        assignees: list[str],
+        excluded_statuses: set[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        return self._bug_read_repository.list_bug_summaries_by_assignees(
+            assignees=assignees,
+            excluded_statuses=excluded_statuses,
+            limit=limit,
         )
 
     def list_bugs(

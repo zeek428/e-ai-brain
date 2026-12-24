@@ -937,6 +937,7 @@ class RequirementReadRepository:
     def _requirement_summary_where(
         self,
         *,
+        assignee: str | None = None,
         priority: str | None = None,
         product: str | None = None,
         product_id: str | None = None,
@@ -949,6 +950,9 @@ class RequirementReadRepository:
     ) -> tuple[str, list[Any]]:
         where_clauses: list[str] = []
         params: list[Any] = []
+        if assignee is not None:
+            where_clauses.append("r.assignee = %s")
+            params.append(assignee)
         if priority is not None:
             where_clauses.append("r.priority = %s")
             params.append(priority)
@@ -996,6 +1000,7 @@ class RequirementReadRepository:
     def count_requirement_summaries(
         self,
         *,
+        assignee: str | None = None,
         priority: str | None = None,
         product: str | None = None,
         product_id: str | None = None,
@@ -1007,6 +1012,7 @@ class RequirementReadRepository:
         version_id: str | None = None,
     ) -> int:
         where_clause, params = self._requirement_summary_where(
+            assignee=assignee,
             priority=priority,
             product=product,
             product_id=product_id,
@@ -1035,6 +1041,7 @@ class RequirementReadRepository:
     def list_requirement_summaries(
         self,
         *,
+        assignee: str | None = None,
         priority: str | None = None,
         product: str | None = None,
         product_id: str | None = None,
@@ -1050,6 +1057,7 @@ class RequirementReadRepository:
         sort_order: str = "desc",
     ) -> list[dict[str, Any]]:
         where_clause, params = self._requirement_summary_where(
+            assignee=assignee,
             priority=priority,
             product=product,
             product_id=product_id,

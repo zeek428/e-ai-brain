@@ -41,6 +41,8 @@ type ManagementListPageProps<Row extends Record<string, unknown>> = {
   title: string;
   toolbarActions?: ReactNode[];
   viewStorageKey?: string;
+  /** Deep-link support: filter values applied on first render (e.g. from URL params). */
+  initialFilterValues?: FilterValues;
 };
 
 export type FilterValues = Record<string, unknown>;
@@ -279,9 +281,12 @@ export function ManagementListPage<Row extends Record<string, unknown>>({
   title,
   toolbarActions = [],
   viewStorageKey,
+  initialFilterValues,
 }: ManagementListPageProps<Row>) {
   const savedFilterViewSelectId = `${useId()}-saved-filter-view`;
-  const [filterValues, setFilterValues] = useState<FilterValues>({});
+  const [filterValues, setFilterValues] = useState<FilterValues>(
+    initialFilterValues ?? {},
+  );
   const [sortState, setSortState] = useState<
     Pick<ManagementListQuery, 'sortField' | 'sortOrder'>
   >({});

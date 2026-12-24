@@ -33,6 +33,7 @@ import {
   updateManagementRequirement,
 } from '../../services/aiBrain';
 import { formatMutationError, trimText } from '../../utils/managementCrud';
+import { parseDeepLinkFilters } from '../../utils/deepLinkFilters';
 import { RequirementAssessmentDrawer } from './RequirementAssessmentDrawer';
 import {
   batchAssignableStatuses,
@@ -70,9 +71,10 @@ export default function RequirementsPage() {
   const [isBatchAssignOwnerSaving, setIsBatchAssignOwnerSaving] = useState(false);
   const [isBatchSaving, setIsBatchSaving] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const deepLink = useMemo(() => parseDeepLinkFilters(), []);
   const [listQuery, setListQuery] = useState<ManagementListQuery>({
-    filters: {},
-    page: 1,
+    filters: deepLink.filters,
+    page: deepLink.page,
     pageSize: 10,
     sortField: 'createdAt',
     sortOrder: 'descend',
@@ -744,6 +746,7 @@ export default function RequirementsPage() {
           columns={columns}
           dataSource={listState.rows}
           viewStorageKey="delivery.requirements"
+          initialFilterValues={deepLink.filters}
           filters={[
             { label: '需求标题', name: 'title', type: 'text' },
             {
@@ -793,6 +796,7 @@ export default function RequirementsPage() {
               ],
               type: 'select',
             },
+            { label: '负责人', name: 'assignee', type: 'text' },
           ]}
           loading={listState.status === 'loading'}
           notice={formatRemoteRowsError(listState.error ?? productContextError)}

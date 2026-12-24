@@ -257,7 +257,9 @@ describe('RequirementsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '批量分配负责人' }));
 
     expect(await screen.findByText('已选择 2 条需求')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('负责人'), {
+    // 页面新增了「负责人」筛选控件，批量指派表单的输入需在弹窗内定位
+    const assignOwnerDialog = screen.getByText('已选择 2 条需求').closest('.ant-modal') ?? document.body;
+    fireEvent.change(within(assignOwnerDialog as HTMLElement).getByLabelText('负责人'), {
       target: { value: 'rd_owner@example.com' },
     });
     const assignReasonInput = screen.getByLabelText('分配原因');

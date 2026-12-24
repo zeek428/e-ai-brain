@@ -57,6 +57,7 @@ export type RequirementAssessment = {
 };
 
 export type RequirementListQuery = RemoteListQuery & {
+  assignee?: string;
   priority?: string;
   product?: string;
   productId?: string;

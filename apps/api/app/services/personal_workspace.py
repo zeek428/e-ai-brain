@@ -10,6 +10,7 @@ Dual-mode data access, same pattern as audit/dashboard services:
 
 from __future__ import annotations
 
+import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -117,6 +118,30 @@ def _identity_keys(user: dict[str, Any]) -> list[str]:
         str(user.get("display_name") or ""),
     }
     return [key for key in keys if key]
+
+
+def _deep_link_with_filters(path: str, user: dict[str, Any], title: str) -> str:
+    """Deep-link to a delivery list page pre-filtered for the current user."""
+    assignee = str(user.get("username") or user.get("email") or "")
+    params: dict[str, str] = {}
+    if assignee:
+        params["assignee"] = assignee
+    if title:
+        params["title"] = title
+    if not params:
+        return path
+    query = urllib.parse.urlencode(params)
+    return f"{path}?{query}"
+
+
+def _requirement_deeplink(row: dict[str, Any], user: dict[str, Any]) -> str:
+    return _deep_link_with_filters(
+        "/delivery/requirements", user, str(row.get("title") or "")
+    )
+
+
+def _bug_deeplink(row: dict[str, Any], user: dict[str, Any]) -> str:
+    return _deep_link_with_filters("/delivery/bugs", user, str(row.get("title") or ""))
 
 
 def _product_name(rows: dict[str, dict[str, Any]], product_id: Any) -> str:
@@ -337,7 +362,7 @@ def _collect_requirements(
                 title=str(row.get("title") or "需求待处理"),
                 status=status,
                 created_at=row.get("created_at"),
-                deeplink="/delivery/requirements",
+                deeplink=_requirement_deeplink(row, user),
                 product_id=product_id,
                 product_name=product_names.get(product_id, ""),
                 priority=str(row.get("priority") or "P1"),
@@ -376,7 +401,7 @@ def _collect_bugs(
                 title=str(row.get("title") or "Bug 待处理"),
                 status=status,
                 created_at=row.get("created_at"),
-                deeplink="/delivery/bugs",
+                deeplink=_bug_deeplink(row, user),
                 product_id=product_id,
                 product_name=product_names.get(product_id, ""),
                 priority=str(row.get("severity") or "P1"),

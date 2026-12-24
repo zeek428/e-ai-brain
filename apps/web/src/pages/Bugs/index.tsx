@@ -19,6 +19,7 @@ import {
 import { ManagementListPage, StatusTag, type ManagementListQuery } from '../../components/ManagementListPage';
 import type { BugRecord } from '../../data/management';
 import { formatRemoteRowsError, normalizeRemoteRowsError, useRemoteRows, type RemoteRowsError } from '../../hooks/useRemoteRows';
+import { parseDeepLinkFilters } from '../../utils/deepLinkFilters';
 import {
   AUTH_STATE_EVENT,
   batchUpdateManagementBugs,
@@ -80,9 +81,10 @@ export default function BugsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
+  const deepLink = useMemo(() => parseDeepLinkFilters(), []);
   const [listQuery, setListQuery] = useState<ManagementListQuery>({
-    filters: {},
-    page: 1,
+    filters: deepLink.filters,
+    page: deepLink.page,
     pageSize: 10,
     sortField: 'createdAt',
     sortOrder: 'descend',
@@ -703,6 +705,7 @@ export default function BugsPage() {
         columns={columns}
         dataSource={listState.rows}
         viewStorageKey="delivery.bugs"
+        initialFilterValues={deepLink.filters}
         filters={[
           { label: 'Bug 标题', name: 'title', type: 'text' },
           { label: '所属模块', name: 'module', type: 'text' },

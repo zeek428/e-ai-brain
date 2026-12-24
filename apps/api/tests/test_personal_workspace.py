@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -163,6 +164,16 @@ def test_assigned_bug_and_requirement_appear_for_owner_only():
     assert f"bug:{bug['id']}" in member_ids
     assert f"requirement:{requirement['id']}" in member_ids
 
+    # deeplink 应带 assignee/title 筛选参数（URL 编码后），直达列表页筛选结果
+    member_items = {item["id"]: item for item in member_todos["items"]}
+    encoded_assignee = quote(member_user["username"])
+    bug_deeplink = member_items[f"bug:{bug['id']}"]["deeplink"]
+    assert bug_deeplink.startswith("/delivery/bugs?")
+    assert f"assignee={encoded_assignee}" in bug_deeplink
+    requirement_deeplink = member_items[f"requirement:{requirement['id']}"]["deeplink"]
+    assert requirement_deeplink.startswith("/delivery/requirements?")
+    assert f"assignee={encoded_assignee}" in requirement_deeplink
+
     # 归属隔离：他人与 admin 都看不到成员的 assignee 待办
     other_todos = client.get(
         "/api/personal-workspace/todos?page_size=100",
@@ -218,6 +229,19 @@ def test_todo_type_filter_and_cross_source_truncation_flag():
     summary = client.get("/api/personal-workspace/summary", headers=headers).json()["data"]
     by_type = summary["todos"]["by_type"]
     assert len(filtered["items"]) == by_type.get("requirement", 0)
+
+    # 需求列表接口支持 assignee 精确筛选（deeplink 直达的依赖）
+    listed = client.get(
+        "/api/requirements?assignee=admin@example.com&page_size=50",
+        headers=headers,
+    ).json()["data"]
+    listed_ids = {item["id"] for item in listed["items"]}
+    assert requirement["id"] in listed_ids
+    listed_other = client.get(
+        "/api/requirements?assignee=nobody-will-match@example.com",
+        headers=headers,
+    ).json()["data"]
+    assert requirement["id"] not in {item["id"] for item in listed_other["items"]}
 
 
 def test_pending_review_todo_surfaces_for_reviewer():

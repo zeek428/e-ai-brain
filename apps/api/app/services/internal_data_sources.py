@@ -472,6 +472,7 @@ def _requirement_rows(
 ) -> list[dict[str, Any]]:
     def fetch_page(page: int, page_size: int) -> dict[str, Any]:
         return list_requirements_response(
+            assignee=filters.get("assignee"),
             current_store=current_store,
             page=page,
             page_size=page_size,

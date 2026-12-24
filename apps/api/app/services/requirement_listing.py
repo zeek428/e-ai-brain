@@ -76,6 +76,7 @@ def requirement_summary_projection(
 
 def list_requirements_response(
     *,
+    assignee: str | None,
     current_store: Any,
     page: int | None,
     page_size: int | None,
@@ -102,6 +103,7 @@ def list_requirements_response(
         raise api_error(400, "VALIDATION_ERROR", "Unsupported sort_by")
     resolved_status = canonical_requirement_status(status) if status else None
     filters = {
+        "assignee": assignee,
         "priority": priority,
         "product": product,
         "product_id": product_id,
@@ -144,7 +146,6 @@ def list_requirements_response(
     query_filters = dict(filters)
     if product_scope_ids is not None:
         query_filters["product_scope_ids"] = product_scope_ids
-
     repository = requirement_list_query_repository(current_store)
     if repository is not None:
         resolved_page = page or 1
@@ -202,6 +203,8 @@ def list_requirements_response(
         items = [item for item in items if item.get("priority") == priority]
     if source:
         items = [item for item in items if item.get("source") == source]
+    if assignee:
+        items = [item for item in items if item.get("assignee") == assignee]
     items = [item for item in items if list_text_matches(item, title, ("title", "id"))]
     items = [
         item

@@ -145,6 +145,7 @@ function normalizeFilterText(value: unknown) {
 
 export function buildRequirementListQuery(query: ManagementListQuery): RequirementListQuery {
   return {
+    assignee: normalizeFilterText(query.filters.assignee),
     page: query.page,
     pageSize: query.pageSize,
     priority: normalizeFilterText(query.filters.priority),

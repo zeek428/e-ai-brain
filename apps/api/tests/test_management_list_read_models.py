@@ -446,6 +446,7 @@ def test_requirement_list_uses_repository_read_model_for_sql_pagination():
         assert data["page_size"] == 1
         assert data["items"][0]["id"] == "requirement_read_model"
         expected_query = {
+            "assignee": None,
             "priority": "P0",
             "product": "AI-BRAIN",
             "product_id": "product_read_model",

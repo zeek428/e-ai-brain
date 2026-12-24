@@ -146,6 +146,7 @@ def batch_advance_requirement_status(
 @router.get("")
 def list_requirements(
     request: Request,
+    assignee: str | None = None,
     priority: str | None = None,
     product_id: str | None = None,
     product: str | None = None,
@@ -162,6 +163,7 @@ def list_requirements(
 ) -> dict[str, Any]:
     started_at = getattr(request.state, "started_at", None)
     payload = list_requirements_response(
+        assignee=assignee,
         current_store=store(request),
         page=page,
         page_size=page_size,
