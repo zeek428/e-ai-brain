@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import UTC, datetime
 from time import sleep
 from typing import Any
 
@@ -113,6 +114,8 @@ class MemoryUserRepository:
         user = {
             "display_name": display_name,
             "id": f"user_{len(self.users) + 1:03d}",
+            "last_login_at": None,
+            "last_login_method": None,
             "mobile": "",
             "password_login_enabled": password_login_enabled,
             "password_hash": hash_password(password),
@@ -161,10 +164,26 @@ class MemoryUserRepository:
         del self.users[username]
         return True
 
+    def record_login(
+        self,
+        user_id: str,
+        *,
+        login_method: str,
+        logged_in_at: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        user = next((item for item in self.users.values() if item["id"] == user_id), None)
+        if user is None:
+            return None
+        user["last_login_at"] = (logged_in_at or datetime.now(UTC)).isoformat()
+        user["last_login_method"] = login_method
+        return self._public_user(user)
+
     def _public_user(self, user: dict[str, Any]) -> dict[str, Any]:
         return {
             "display_name": user["display_name"],
             "id": user["id"],
+            "last_login_at": _iso_datetime_text(user.get("last_login_at")),
+            "last_login_method": user.get("last_login_method"),
             "local_password_configured": bool(user.get("password_login_enabled", True)),
             "mobile": user.get("mobile") or "",
             "password_login_enabled": bool(user.get("password_login_enabled", True)),
@@ -203,7 +222,7 @@ class PostgresUserRepository:
                 cursor.execute(
                     """
                     SELECT id, email, display_name, roles, password_hash, status, mobile,
-                           password_login_enabled
+                           password_login_enabled, last_login_at, last_login_method
                     FROM users
                     WHERE email = %s AND status = 'active'
                     """,
@@ -221,10 +240,14 @@ class PostgresUserRepository:
             status,
             mobile,
             password_login_enabled,
+            last_login_at,
+            last_login_method,
         ) = row
         return {
             "display_name": display_name,
             "id": user_id,
+            "last_login_at": _iso_datetime_text(last_login_at),
+            "last_login_method": last_login_method,
             "mobile": mobile or "",
             "password_login_enabled": bool(password_login_enabled),
             "password_hash": password_hash,
@@ -239,7 +262,7 @@ class PostgresUserRepository:
                 cursor.execute(
                     """
                     SELECT id, email, display_name, roles, password_hash, status, mobile,
-                           password_login_enabled
+                           password_login_enabled, last_login_at, last_login_method
                     FROM users
                     WHERE id = %s AND status = 'active'
                     """,
@@ -257,10 +280,14 @@ class PostgresUserRepository:
             status,
             mobile,
             password_login_enabled,
+            last_login_at,
+            last_login_method,
         ) = row
         return {
             "display_name": display_name,
             "id": found_user_id,
+            "last_login_at": _iso_datetime_text(last_login_at),
+            "last_login_method": last_login_method,
             "mobile": mobile or "",
             "password_login_enabled": bool(password_login_enabled),
             "password_hash": password_hash,
@@ -274,7 +301,8 @@ class PostgresUserRepository:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, email, display_name, roles, status, mobile, password_login_enabled
+                    SELECT id, email, display_name, roles, status, mobile, password_login_enabled,
+                           last_login_at, last_login_method
                     FROM users
                     ORDER BY created_at DESC, email ASC
                     """
@@ -284,6 +312,8 @@ class PostgresUserRepository:
             {
                 "display_name": display_name,
                 "id": user_id,
+                "last_login_at": _iso_datetime_text(last_login_at),
+                "last_login_method": last_login_method,
                 "local_password_configured": bool(password_login_enabled),
                 "mobile": mobile or "",
                 "password_login_enabled": bool(password_login_enabled),
@@ -291,7 +321,17 @@ class PostgresUserRepository:
                 "status": status,
                 "username": email,
             }
-            for user_id, email, display_name, roles, status, mobile, password_login_enabled in rows
+            for (
+                user_id,
+                email,
+                display_name,
+                roles,
+                status,
+                mobile,
+                password_login_enabled,
+                last_login_at,
+                last_login_method,
+            ) in rows
         ]
 
     def list_user_summaries(
@@ -352,7 +392,8 @@ class PostgresUserRepository:
                 total = int(cursor.fetchone()[0])
                 cursor.execute(
                     f"""
-                    SELECT id, email, display_name, roles, status, mobile, password_login_enabled
+                    SELECT id, email, display_name, roles, status, mobile, password_login_enabled,
+                           last_login_at, last_login_method
                     FROM users
                     {where_sql}
                     ORDER BY {resolved_sort_by} {sort_order.upper()}, email ASC
@@ -366,6 +407,8 @@ class PostgresUserRepository:
                 {
                     "display_name": display_name_value,
                     "id": user_id,
+                    "last_login_at": _iso_datetime_text(last_login_at),
+                    "last_login_method": last_login_method,
                     "local_password_configured": bool(password_login_enabled),
                     "mobile": mobile or "",
                     "password_login_enabled": bool(password_login_enabled),
@@ -381,6 +424,8 @@ class PostgresUserRepository:
                     status_value,
                     mobile,
                     password_login_enabled,
+                    last_login_at,
+                    last_login_method,
                 ) in rows
             ],
             "page": page,
@@ -427,6 +472,8 @@ class PostgresUserRepository:
         return {
             "display_name": display_name,
             "id": user_id,
+            "last_login_at": None,
+            "last_login_method": None,
             "local_password_configured": bool(password_login_enabled),
             "mobile": "",
             "password_login_enabled": bool(password_login_enabled),
@@ -480,6 +527,54 @@ class PostgresUserRepository:
                         raise
         return next((user for user in self.list_users() if user["id"] == user_id), None)
 
+    def record_login(
+        self,
+        user_id: str,
+        *,
+        login_method: str,
+        logged_in_at: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET last_login_at = COALESCE(%s, now()),
+                        last_login_method = %s,
+                        updated_at = now()
+                    WHERE id = %s
+                    RETURNING id, email, display_name, roles, status, mobile,
+                              password_login_enabled, last_login_at, last_login_method
+                    """,
+                    (logged_in_at, login_method, user_id),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            return None
+        (
+            found_user_id,
+            email,
+            display_name,
+            roles,
+            status,
+            mobile,
+            password_login_enabled,
+            last_login_at,
+            last_login_method,
+        ) = row
+        return {
+            "display_name": display_name,
+            "id": found_user_id,
+            "last_login_at": _iso_datetime_text(last_login_at),
+            "last_login_method": last_login_method,
+            "local_password_configured": bool(password_login_enabled),
+            "mobile": mobile or "",
+            "password_login_enabled": bool(password_login_enabled),
+            "roles": list(roles),
+            "status": status,
+            "username": email,
+        }
+
     def delete_user(self, user_id: str) -> bool:
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -488,6 +583,14 @@ class PostgresUserRepository:
                     (user_id,),
                 )
                 return cursor.rowcount > 0
+
+
+def _iso_datetime_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
 
 
 def _json_dumps(value: Any) -> str:

@@ -15,7 +15,7 @@ AI Brain 是企业 AI 大脑平台项目。v1 以“研发大脑”为样板，M
 | [02-specs/enterprise-ai-brain/api.md](02-specs/enterprise-ai-brain/api.md) | 项目级 API 文档入口，接口细节按业务域拆入 `api/` 分册。 |
 | [02-specs/enterprise-ai-brain/test-case.md](02-specs/enterprise-ai-brain/test-case.md) | 项目级测试用例入口，详细用例按业务域拆入 `test-cases/`。 |
 | [05-runbooks/deployment.md](05-runbooks/deployment.md) | 本地与 v1 演示部署 runbook、数据库迁移边界与发布门禁。 |
-| [05-runbooks/standalone-deployment.md](05-runbooks/standalone-deployment.md) | 独立机器 / 生产部署方案：主机基线、镜像准备、非 localhost 网络与 HTTPS、备份恢复、运维与安全加固。 |
+| [05-runbooks/standalone-deployment.md](05-runbooks/standalone-deployment.md) | 独立机器 / 生产部署方案：主机基线、镜像准备、非 localhost 网络与 HTTPS、备份恢复、运维与安全加固；附录 A 记录局域网 Mac mini（192.168.25.219）的实际部署配置与验收结果。 |
 | [08-help/README.md](08-help/README.md) | 面向最终用户的帮助中心和业务模块操作手册维护入口，包含截图规范和迭代同步检查清单。 |
 
 ## 推荐阅读顺序

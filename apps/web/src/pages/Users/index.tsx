@@ -32,6 +32,7 @@ import {
 } from '../../services/aiBrain';
 import type { UserListQuery } from '../../services/aiBrain';
 import { formatMutationError } from '../../utils/managementCrud';
+import { formatDisplayDateTime } from '../../utils/dateTime';
 
 type UserFormValues = {
   display_name: string;
@@ -52,6 +53,13 @@ const userSortFieldMap: Record<string, string> = {
 const loginMethodLabels: Record<string, string> = {
   dingtalk: '钉钉',
   password: '账号密码',
+};
+
+const lastLoginMethodLabels: Record<string, string> = {
+  dingtalk: '钉钉',
+  password: '账号密码',
+  password_reset: '重置密码',
+  password_setup: '首次设密',
 };
 
 function normalizeFilterText(value: unknown) {
@@ -244,11 +252,15 @@ export default function UsersPage() {
     try {
       const result = await resendManagementUserInvitation(row.id);
       if (result.invitation_email_sent) {
-        message.success('设置密码邮件已重新发送');
+        message.success({
+          content: `设置密码邮件已重新发送至 ${row.username}`,
+          duration: 5,
+        });
       } else {
-        message.warning(
-          `设置密码邮件发送失败（${result.invitation_email_error ?? 'EMAIL_DELIVERY_FAILED'}），请检查系统设置中的邮件配置`,
-        );
+        message.warning({
+          content: `向 ${row.username} 发送设置密码邮件失败（${result.invitation_email_error ?? 'EMAIL_DELIVERY_FAILED'}），请检查系统设置中的邮件配置`,
+          duration: 5,
+        });
       }
       await reload();
     } catch (resendError) {
@@ -354,6 +366,25 @@ export default function UsersPage() {
         },
       },
       {
+        dataIndex: 'lastLoginAt',
+        title: '最近登录',
+        width: 180,
+        render: (_, row) => {
+          if (!row.lastLoginAt) {
+            return <Tag color="default">从未登录</Tag>;
+          }
+          const methodLabel = row.lastLoginMethod
+            ? lastLoginMethodLabels[row.lastLoginMethod] ?? row.lastLoginMethod
+            : undefined;
+          return (
+            <Space size={4} wrap>
+              <span>{formatDisplayDateTime(row.lastLoginAt)}</span>
+              {methodLabel ? <Tag>{methodLabel}</Tag> : null}
+            </Space>
+          );
+        },
+      },
+      {
         dataIndex: ['dingtalkBinding', 'bound'],
         title: '钉钉绑定',
         width: 220,
@@ -418,9 +449,9 @@ export default function UsersPage() {
             </Popconfirm>
             {!row.localPasswordConfigured ? (
               <Popconfirm
-                okText="发送"
+                okText="确认发送"
                 onConfirm={() => void handleResendInvitation(row)}
-                title={`向 ${row.username} 重新发送设置密码邮件？`}
+                title={`向 ${row.username} 重新发送设置密码邮件？发送后此前邀请链接将立即失效。`}
               >
                 <Button icon={<MailOutlined />} type="link">
                   重发邀请

@@ -509,9 +509,9 @@ def seed_model_gateway_audit_trace_records() -> None:
 
 
 def test_execution_trace_lists_related_runtime_nodes_and_redacts_secrets():
+    headers = auth_headers()
     app.state.store.reset()
     seed_execution_trace_records()
-    headers = auth_headers()
 
     response = client.get(
         "/api/governance/execution-traces?page=1&page_size=10&sort_by=started_at&sort_order=desc",
@@ -616,9 +616,9 @@ def test_execution_trace_ignores_out_of_range_duration_from_placeholder_finished
 
 
 def test_execution_trace_attaches_audit_to_model_gateway_log_without_duplicate_trace():
+    headers = auth_headers()
     app.state.store.reset()
     seed_model_gateway_audit_trace_records()
-    headers = auth_headers()
 
     response = client.get(
         "/api/governance/execution-traces?page=1&page_size=10",
@@ -754,9 +754,9 @@ def test_execution_trace_list_filters_by_any_related_source_id():
 
 
 def test_execution_trace_list_filters_by_result_write_record_source():
+    headers = auth_headers()
     app.state.store.reset()
     seed_execution_trace_records()
-    headers = auth_headers()
 
     response = client.get(
         "/api/governance/execution-traces"
@@ -776,9 +776,9 @@ def test_execution_trace_list_filters_by_result_write_record_source():
 
 
 def test_execution_trace_list_filters_by_scheduled_job_stage_source():
+    headers = auth_headers()
     app.state.store.reset()
     seed_execution_trace_records()
-    headers = auth_headers()
 
     response = client.get(
         "/api/governance/execution-traces"
@@ -800,9 +800,9 @@ def test_execution_trace_list_filters_by_scheduled_job_stage_source():
 
 
 def test_execution_trace_list_filters_by_ai_executor_runner_source():
+    headers = auth_headers()
     app.state.store.reset()
     seed_execution_trace_records()
-    headers = auth_headers()
 
     response = client.get(
         "/api/governance/execution-traces"

@@ -231,6 +231,8 @@ def _enrich_user_auth_summary(request: Request, item: dict[str, Any]) -> dict[st
     if dingtalk_binding.get("bound"):
         login_methods.append(DINGTALK_PROVIDER)
     enriched["dingtalk_binding"] = dingtalk_binding
+    enriched.setdefault("last_login_at", None)
+    enriched.setdefault("last_login_method", None)
     enriched["local_password_configured"] = local_password_configured
     enriched["login_methods"] = login_methods
     enriched.pop("password_login_enabled", None)

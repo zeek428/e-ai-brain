@@ -2986,7 +2986,11 @@ def test_generic_ai_executor_approval_rejects_rd_collaboration_gate() -> None:
         "trace_id": "trace",
     }
     assert app.state.store.ai_executor_approval_requests[approval_request_id] == before
-    assert app.state.store.audit_events == []
+    assert [
+        event
+        for event in app.state.store.audit_events
+        if event["event_type"] != "auth.login.succeeded"
+    ] == []
 
 
 def test_plugin_action_approval_cannot_bypass_rd_collaboration_gate() -> None:
@@ -3040,7 +3044,11 @@ def test_plugin_action_approval_cannot_bypass_rd_collaboration_gate() -> None:
     }
     assert app.state.store.ai_executor_approval_requests[approval_request_id] == before_request
     assert app.state.store.plugin_actions[action["id"]] == before_action
-    assert app.state.store.audit_events == []
+    assert [
+        event
+        for event in app.state.store.audit_events
+        if event["event_type"] != "auth.login.succeeded"
+    ] == []
 
 
 def test_generic_approval_rejects_reserved_rd_identity_without_source() -> None:
@@ -3081,7 +3089,11 @@ def test_generic_approval_rejects_reserved_rd_identity_without_source() -> None:
         "trace_id": "trace",
     }
     assert app.state.store.ai_executor_approval_requests[approval_request_id] == before
-    assert app.state.store.audit_events == []
+    assert [
+        event
+        for event in app.state.store.audit_events
+        if event["event_type"] != "auth.login.succeeded"
+    ] == []
 
 
 def test_plugin_action_approval_cannot_preseed_reserved_rd_identity_without_source() -> None:
@@ -3121,7 +3133,11 @@ def test_plugin_action_approval_cannot_preseed_reserved_rd_identity_without_sour
     }
     assert app.state.store.plugin_actions[action["id"]] == before_action
     assert approval_request_id not in app.state.store.ai_executor_approval_requests
-    assert app.state.store.audit_events == []
+    assert [
+        event
+        for event in app.state.store.audit_events
+        if event["event_type"] != "auth.login.succeeded"
+    ] == []
 
 
 def test_ai_executor_runner_allows_high_risk_instruction_with_approval_snapshot():

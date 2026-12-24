@@ -246,6 +246,8 @@ export type UserRecord = {
   };
   displayName: string;
   id: string;
+  lastLoginAt?: string | null;
+  lastLoginMethod?: string | null;
   localPasswordConfigured: boolean;
   loginMethods: string[];
   mobile?: string;

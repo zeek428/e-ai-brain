@@ -1,5 +1,9 @@
 FROM python:3.11-slim
 
+# 允许在内网/受限网络通过 --build-arg PIP_INDEX_URL 指定 PyPI 镜像源
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ENV PIP_INDEX_URL=${PIP_INDEX_URL}
+
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1

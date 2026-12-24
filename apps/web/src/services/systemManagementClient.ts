@@ -798,6 +798,8 @@ type UserListItem = {
   };
   display_name: string;
   id: string;
+  last_login_at?: string | null;
+  last_login_method?: string | null;
   local_password_configured?: boolean;
   login_methods?: string[];
   mobile?: string;
@@ -1384,6 +1386,8 @@ export async function fetchManagementUsers(
       displayName: user.display_name,
       dingtalkBinding: user.dingtalk_binding,
       id: user.id,
+      lastLoginAt: user.last_login_at ?? null,
+      lastLoginMethod: user.last_login_method ?? null,
       localPasswordConfigured: user.local_password_configured ?? true,
       loginMethods: user.login_methods ?? [],
       mobile: user.mobile ?? '',
@@ -1422,6 +1426,8 @@ export async function fetchManagementUserList(
         displayName: user.display_name,
         dingtalkBinding: user.dingtalk_binding,
         id: user.id,
+        lastLoginAt: user.last_login_at ?? null,
+        lastLoginMethod: user.last_login_method ?? null,
         localPasswordConfigured: user.local_password_configured ?? true,
         loginMethods: user.login_methods ?? [],
         mobile: user.mobile ?? '',

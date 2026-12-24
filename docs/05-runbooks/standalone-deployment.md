@@ -5,6 +5,7 @@
 本文面向「把 AI Brain 部署到一台独立 Linux 服务器并长期运行」的场景，覆盖从主机准备、镜像、配置、网络、验收、备份恢复到日常运维的完整路径。
 
 - 本地开发 / v1 演示：见 [部署流程](deployment.md)。
+- 已落地的局域网 Mac mini 实例参数与验收记录：见本文[附录 A](#附录-a实际部署实例--局域网-mac-mini19216825219)。
 - 监控指标与告警策略：见 [监控配置](monitoring.md)。
 - 故障分级与处置：见 [故障响应](incident-response.md)。
 - 密钥与权限规范：见 [安全规范](../06-standards/security.md)。
@@ -65,7 +66,7 @@ sudo chown -R ai_brain:ai_brain /opt/e-ai-brain
 PGVECTOR_IMAGE=pgvector/pgvector:0.8.2-pg18-trixie
 ```
 
-必须与已有数据卷的 PostgreSQL 主版本一致（当前为 PG18）。**严禁**把已有 PG18 数据卷挂载到 PG16 镜像。
+必须与已有数据卷的 PostgreSQL 主版本一致（当前为 PG18）。**严禁**把已有 PG18 数据卷挂载到 PG16 镜像。官方 PG18 镜像默认 `PGDATA=/var/lib/postgresql/18/docker`，与本项目数据卷挂载点 `/var/lib/postgresql/data` 不一致会报「in 18+, these Docker images are configured to store database data in a format...」，两个 compose 文件已显式设置 `PGDATA: /var/lib/postgresql/data` 规避该问题。
 
 ### 方案 B（Docker Hub 不可达，但可访问 GitHub / Alpine 源）：本地构建同版本镜像
 
@@ -103,7 +104,15 @@ docker tag e-ai-brain-api:<tag> registry.internal/ai-brain/api:<tag>
 docker push registry.internal/ai-brain/api:<tag>
 ```
 
-`api.Dockerfile` 构建时执行 `pip install --no-cache-dir .`，`web.Dockerfile` 执行 `npm ci && npm run build`；离线构建需提前配置 PyPI / npm 内网源（`PIP_INDEX_URL` / `NPM_CONFIG_REGISTRY`），或直接在有外网的机器预构建后导入镜像。
+`api.Dockerfile` 构建时执行 `pip install --no-cache-dir .`，`web.Dockerfile` 执行 `npm ci && npm run build`。受限网络下可在构建阶段指定镜像源，无需改 Dockerfile：
+
+```bash
+docker compose -f docker-compose.prod.yml build \
+  --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
+docker compose -f docker-compose.prod.yml up -d --no-build
+```
+
+`api.Dockerfile` 已声明 `ARG PIP_INDEX_URL`（默认官方 PyPI），`web.Dockerfile` 的 `npm ci` 会读取 `NPM_CONFIG_REGISTRY` 环境变量。若容器网络连 PyPI 官方源超时，优先切换国内源；仍不通则直接在有外网的机器预构建后导入镜像。
 
 ## 3. 环境变量配置（独立机器必改项）
 
@@ -126,6 +135,7 @@ chmod 600 .env
 | `CORS_ALLOW_LOCAL_NETWORK_ORIGINS` | `true` | 必须显式改为 `false`：`.env.example` 中该值是显式配置，会覆盖 `APP_ENV=production` 的默认关闭行为，不修改等于仍放行局域网 Origin |
 | `UMI_APP_API_BASE_URL` | `http://localhost:8000` | **构建期变量，`web.Dockerfile` 未透传 build arg，运行时修改无效**；静态镜像通过 `web-static-server.mjs` 将 `/api/` 同源代理至 `API_PROXY_TARGET`，远程访问只需保证浏览器能访问 Web 服务即可 |
 | `OBJECT_STORAGE_ENDPOINT` / `OBJECT_STORAGE_SECURE` | compose 默认 `http://minio:9000` / `false` | `.env.example` 中无这两项；仅在启用知识上传预签名 URL 时按第 4 节手动新增，设为不含路径的 HTTPS 子域名并令 `OBJECT_STORAGE_SECURE=true` |
+| `FRONTEND_BASE_URL` / `DINGTALK_FRONTEND_BASE_URL` | 空 / `http://localhost:5173` | **必须改为浏览器实际访问地址**（如 `http://192.168.25.219:5173` 或 HTTPS 域名）。两者均用于拼接邀请邮件中的 `/set-password?token=...` 绝对链接；留空会回退到 `DINGTALK_FRONTEND_BASE_URL`，导致邮件发出 `localhost` 链接而设置密码失败。修改 `.env` 后必须 `docker compose -f docker-compose.prod.yml up -d --force-recreate api execution-worker` 重建容器，`restart` 不会重新注入 `env_file` 变更 |
 | `DINGTALK_*` | 空 / localhost | 启用钉钉登录时配置真实 HTTPS 回调域名与 `DINGTALK_FRONTEND_BASE_URL`；不启用则保持 `DINGTALK_LOGIN_ENABLED=false` |
 | `READINESS_*` | 空 / localhost | 发布门禁专用，按第 6 节填写；`READINESS_API_BASE_URL` / `READINESS_WEB_BASE_URL` 指向外部访问地址 |
 
@@ -284,7 +294,18 @@ docker compose -f docker-compose.prod.yml exec postgres psql -U ai_brain -d ai_b
 ### 首次部署最小验收（空库）
 
 1. 按第 5 节确认 6 服务、健康检查、扩展和迁移账本正常；
-2. 通过登录接口用真实管理员账号获取 Bearer Token（`ALLOW_SEEDED_USERS=false` 下内置种子账号不可用）；
+2. **设置首个管理员密码**：空库迁移会写入种子用户 `admin@example.com`（`id=user_admin`），但 `APP_ENV=production` 下默认密码 `admin123` 被登录接口显式拒绝（`DEFAULT_CREDENTIALS_DISABLED`），也没有 CLI 初始化命令。首次部署需在数据库中把 `password_hash` 更新为自定义强密码的 PBKDF2 哈希（与 `apps/api/app/core/security.py:hash_password` 同算法，210000 次迭代，`pbkdf2_sha256$210000$<salt>$<base64url>`），例如：
+
+   ```bash
+   # 在能运行 apps/api 的环境生成哈希（密码需含大小写字母、数字、特殊字符且 >= 8 位）
+   cd apps/api && PYTHONPATH=. .venv/bin/python -c 'from app.core.security import hash_password; print(hash_password("<强密码>"))'
+
+   # 通过 stdin 传入 SQL，避免哈希中的 $ 被 shell 展开
+   printf "UPDATE users SET password_hash = '<生成的哈希>' WHERE id = 'user_admin';\n" \
+     | docker compose -f docker-compose.prod.yml exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+   ```
+
+   之后通过 `POST /api/auth/login-challenge` 获取数学挑战，用 `POST /api/auth/login` 以 `admin@example.com` + 新密码登录获取 Bearer Token（`ALLOW_SEEDED_USERS=false` 下默认密码不可用）；
 3. 调用 `GET /api/system/model-gateway-configs` 确认模型网关配置可查且 API Key 不回显；
 4. 浏览器访问 `https://<域名>`，确认登录页与工作台非空渲染、无控制台错误；
 5. 创建产品、绑定 Git 资源与模型网关配置，并产生一条最小业务数据（需求 / 技术方案 / MR）供后续门禁使用。
@@ -509,6 +530,108 @@ docker compose -f docker-compose.prod.yml ps
 | MinIO 备份脚本报 `tar: not found` | 误在 MinIO 容器内直接调用 `tar`（该镜像不含 tar） | 按第 7 节用临时 `alpine:3.20` 容器挂载 `e-ai-brain_minio_data` 卷打包 |
 | cron 备份无文件生成 | `/var/backups/e-ai-brain` 或 `/var/log/e-ai-brain-backup.log` 无 `ai_brain` 写权限，或 `.env` 中数据库账号/库名与备份脚本不一致 | 按第 7 节创建目录与日志文件并 `chown ai_brain:ai_brain`，检查 `/var/log/e-ai-brain-backup.log` 报错 |
 | 磁盘持续增长 | 日志或备份未清理 | 检查编排的 `logging` 轮转选项与备份保留策略 |
+| Postgres 报 `in 18+, these Docker images are configured to store database data in a format...` | 官方 PG18 镜像默认 `PGDATA=/var/lib/postgresql/18/docker`，与 compose 数据卷挂载点不一致 | 确认 compose 中 postgres 已显式设置 `PGDATA: /var/lib/postgresql/data` |
+| `npm ci` 报 `EUSAGE: package.json and package-lock.json are not in sync` | lock 文件与 package.json 不同步 | 在 `apps/web` 执行 `npm install --package-lock-only` 更新 lock 后重新构建 |
+| Docker 构建时 `pip`/`files.pythonhosted.org` 读超时 | 容器内无法直连 PyPI 官方源 | 按第 2 节用 `--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple` 构建 |
+| 生产环境用 `admin@example.com / admin123` 登录报 `DEFAULT_CREDENTIALS_DISABLED` | 非 local/test 环境禁用种子默认密码 | 按第 6 节先在 `users` 表更新 `user_admin` 的 `password_hash` |
+| 新建用户邀请邮件里的设置密码链接是 `http://localhost:5173/...`，点击报「设置密码链接无效或已过期」 | `FRONTEND_BASE_URL` 留空，回退到 `.env.example` 的 `DINGTALK_FRONTEND_BASE_URL=http://localhost:5173` | 按第 3 节把 `FRONTEND_BASE_URL` 与 `DINGTALK_FRONTEND_BASE_URL` 改为真实前端地址，再 `up -d --force-recreate api execution-worker`；之后在页面重新邀请（重新邀请会使同一用户旧 token 失效） |
+
+## 附录 A：实际部署实例 —— 局域网 Mac mini（192.168.25.219）
+
+记录 2026-12-24 将本平台部署到局域网 Mac mini 的实例参数、业务配置同步与验收结果，供后续运维和复现参考。所有密码、密钥与授权码均不落文档。
+
+### A.1 主机与基础环境
+
+| 项 | 实际值 |
+|---|---|
+| 主机 / SSH | Mac mini，`admin@192.168.25.219`（开发机公钥已免密放行） |
+| 系统 / 架构 | macOS 26.5.1，Apple Silicon（arm64），24 GB 内存，部署时剩余磁盘约 393 GB |
+| 容器运行时 | Docker Desktop 29.10.2（`/Applications/Docker.app`），`linux/arm64` |
+| 镜像加速 | `~/.docker/daemon.json`：`https://docker.m.daocloud.io`、`https://registry.cn-hangzhou.aliyuncs.com` |
+| CLI 路径 | `~/.zshrc` 追加 `export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"`；非登录 SSH 需显式 `export PATH=...` |
+| 部署目录 / 编排 | `~/e-ai-brain`（由 `e-ai-brain-deploy-20261224.tar.gz` 解压），使用 `docker-compose.prod.yml` |
+| 网络限制 | Docker Hub、GitHub 不可达，PyPI 官方源超时；PyPI 走阿里云镜像，npm 默认源可用 |
+| 同机服务 | LM Studio `127.0.0.1:1234`，与本项目端口不冲突 |
+
+### A.2 端口与访问方式
+
+| 服务 | 端口绑定 | 说明 |
+|---|---|---|
+| web | `0.0.0.0:5173` | 局域网访问 `http://192.168.25.219:5173`，同源代理 `/api/` → API |
+| api | `127.0.0.1:8000` | 仅本机 |
+| postgres / redis / minio | `127.0.0.1:5432` / `6379` / `9000-9001` | 仅本机，不暴露到局域网 |
+
+当前未配置 HTTPS / Nginx 反代，仅适合可信局域网使用。实例编排相对仓库基线仅把 `web` 端口从 `127.0.0.1:5173:5173` 改为 `5173:5173`；`postgres` 的 `PGDATA: /var/lib/postgresql/data` 已合入仓库两个 compose。
+
+### A.3 镜像与构建
+
+- `pgvector/pgvector:0.8.2-pg18-trixie`、`redis:7-alpine`、`python:3.11-slim`、`node:22-alpine`、`alpine:3.20` 由加速源拉取；
+- `minio/minio:RELEASE.2025-09-07T16-13-09Z` 被加速源拒绝，从同架构开发机 `docker save | gzip | ssh ... docker load` 导入；
+- `e-ai-brain-api:latest`、`e-ai-brain-web:latest` 在目标机构建，命令：
+
+```bash
+export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+cd ~/e-ai-brain
+docker compose -f docker-compose.prod.yml build \
+  --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
+```
+
+### A.4 `.env` 实例配置（脱敏）
+
+`.env` 权限 `600`，密钥为随机生成值，不记录于文档。
+
+| 键 | 实例值 / 说明 |
+|---|---|
+| `APP_ENV` / `ALLOW_SEEDED_USERS` | `production` / `false` |
+| `APP_SECRET_KEY` | 32 字节随机值 |
+| `PERSISTENCE_MODE` / `PGVECTOR_IMAGE` | `postgres` / `pgvector/pgvector:0.8.2-pg18-trixie`（官方镜像） |
+| `POSTGRES_DB` / `POSTGRES_USER` | `ai_brain` / `ai_brain`；`POSTGRES_PASSWORD` 为随机值，`DATABASE_URL` 内密码须与其一致 |
+| `MINIO_ROOT_USER` | `ai_brain_minio`；`MINIO_ROOT_PASSWORD` 为随机值 |
+| `REDIS_URL` | `redis://redis:6379/0` |
+| `CORS_ORIGINS` | `http://192.168.25.219:5173` |
+| `CORS_ALLOW_LOCAL_NETWORK_ORIGINS` | `true`（沿用示例值，生产收敛时改 `false`） |
+| `FRONTEND_BASE_URL` / `DINGTALK_FRONTEND_BASE_URL` | 均为 `http://192.168.25.219:5173` |
+| `MODEL_GATEWAY_BASE_URL` | `http://host.docker.internal:1234/v1`（`.env` 兜底，容器内访问宿主机 LM Studio） |
+| `MODEL_GATEWAY_DEFAULT_CHAT_MODEL` / `MODEL_GATEWAY_DEFAULT_EMBEDDING_MODEL` | `qwen3.5-4b` / `text-embedding-nomic-embed-text-v1.5` |
+| `VECTOR_DIMENSION` | `768` |
+| `DINGTALK_LOGIN_ENABLED` | `false` |
+| `READINESS_API_BASE_URL` / `READINESS_WEB_BASE_URL` | `http://192.168.25.219:5173`；其余 `READINESS_*` 业务 ID 留空（空库不跑发布门禁） |
+
+### A.5 数据库初始化与从开发机同步的业务配置
+
+| 内容 | 位置 | 说明 |
+|---|---|---|
+| 管理员账号 | `users` 表 `user_admin` | 登录账号 `admin@example.com`，生产禁用 `admin123`，已在表中更新 `password_hash` 并验证登录（密码不落文档） |
+| 系统邮件账号 | `system_settings.system_admin_email` | 从开发机原样同步：管理员邮箱与发件人 `it-ai-admin@zuiqingfeng.com`，SMTP `smtp.qiye.aliyun.com:465` SSL，启用发信，测试收件人 `lzke@zuiqingfeng.com`；授权码经管道传输、不落盘 |
+| AI 能力配置 | `model_gateway_configs`(1)、`ai_agents`(5)、`ai_skills`(8) | 从开发机原样同步，业务列与时间戳校验和一致 |
+
+**模型网关优先级**：DB 中 `is_default=true` 且 `status=active` 的网关记录优先于 `.env` 的 `MODEL_GATEWAY_*`。同步后实际生效的是 Sub2API `http://192.168.25.186:8080/v1`（`codex-auto-review`，`embedding_connection_mode=disabled`），因此 `/health` 显示 `embedding_gateway=disabled`。知识库向量化前需调整该默认网关的 embedding 配置或停用该记录以回退 `.env` 的 LM Studio 设置（注意 LM Studio 一次只能加载一个模型）。
+
+### A.6 验收结果（2026-12-24）
+
+- 6 服务：`api` / `postgres` / `redis` / `minio` 为 `Up (healthy)`，`execution-worker` / `web` 为 `Up`；
+- `/health`：`status=ok`，`postgres=ok`、`redis=ok`、`model_gateway=configured`、`embedding_gateway=disabled`；
+- PostgreSQL：`vector`、`pgcrypto` 扩展存在，`app_schema_migrations` 132 条已执行；MinIO `/minio/health/live` 返回 200；
+- Web：`http://192.168.25.219:5173` 返回 `<title>IT AI Brain</title>` 与 `<div id="root"></div>`；管理员登录通过；
+- AI 能力 API：`/api/system/ai-skills` total=8、`/api/system/ai-agents` total=5、`/api/system/model-gateway-configs` total=1；
+- 邀请邮件链接：容器内 `password_setup_link()` 返回 `http://192.168.25.219:5173/set-password?token=...`。
+- 2026-12-24 登录标记上线：`138_user_login_markers.sql` 已在实例执行，用户表新增 `last_login_at`、`last_login_method`，用户管理页新增「最近登录」列（未登录显示「从未登录」），每次登录成功写入 `auth.login.succeeded` 审计；`api` / `web` 镜像已重建，`/api/users` 已返回新字段。
+
+### A.7 实例运维命令与待办
+
+```bash
+export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+cd ~/e-ai-brain
+
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs --tail=100 api execution-worker
+# 修改 .env 后必须重建容器，restart 不会重新注入 env_file 变更
+docker compose -f docker-compose.prod.yml up -d --force-recreate api execution-worker
+docker compose -f docker-compose.prod.yml stop
+docker compose -f docker-compose.prod.yml start
+```
+
+待办：补 HTTPS 反代；将 `CORS_ALLOW_LOCAL_NETWORK_ORIGINS` 收敛为 `false`；调整默认网关 embedding 配置；按第 7 节配置每日 cron 备份与恢复演练；应用镜像改用固定日期 tag 以便版本追溯。
 
 ---
 最后更新: 2026-12-24

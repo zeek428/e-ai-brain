@@ -243,7 +243,23 @@ def _issue_access_token(user: dict[str, Any]) -> str:
     )
 
 
-def _issue_login_response(request: Request, user: dict[str, Any]) -> dict[str, Any]:
+def _issue_login_response(
+    request: Request,
+    user: dict[str, Any],
+    *,
+    login_method: str,
+) -> dict[str, Any]:
+    record_login = getattr(request.app.state.user_repository, "record_login", None)
+    if callable(record_login):
+        user = record_login(user["id"], login_method=login_method) or user
+    _record_auth_audit(
+        request,
+        actor_id=str(user["id"]),
+        event_type="auth.login.succeeded",
+        payload={"login_method": login_method},
+        subject_id=str(user["id"]),
+        subject_type="user",
+    )
     access_token = _issue_access_token(user)
     return envelope(
         {
@@ -438,6 +454,8 @@ def _record_auth_audit(
     subject_type: str,
 ) -> None:
     current_store = request.app.state.store
+    if not callable(getattr(current_store, "new_id", None)):
+        return
     event = record_audit_event(
         current_store,
         actor_id=actor_id,
@@ -639,7 +657,7 @@ def login(request: Request, payload: LoginRequest) -> dict[str, Any]:
             "Seeded default credentials are disabled unless explicitly enabled for local testing",
         )
 
-    return _issue_login_response(request, user)
+    return _issue_login_response(request, user, login_method="password")
 
 
 @router.post("/login-challenge")
@@ -708,7 +726,15 @@ def complete_password_setup(
         subject_id=str(user["id"]),
         subject_type="user",
     )
-    return envelope(_issue_login_response(request, user)["data"], get_trace_id(request))
+    login_method = (
+        "password_reset"
+        if purpose == PASSWORD_RESET_PURPOSE
+        else "password_setup"
+    )
+    return envelope(
+        _issue_login_response(request, user, login_method=login_method)["data"],
+        get_trace_id(request),
+    )
 
 
 @router.get("/providers")
@@ -828,7 +854,7 @@ def dingtalk_exchange_ticket(
     user = request.app.state.user_repository.get_by_id(str(ticket_payload.get("user_id") or ""))
     if user is None:
         raise api_error(401, "DINGTALK_TICKET_INVALID", "DingTalk login ticket is invalid")
-    return _issue_login_response(request, user)
+    return _issue_login_response(request, user, login_method="dingtalk")
 
 
 @router.post("/dingtalk/bind/start")
