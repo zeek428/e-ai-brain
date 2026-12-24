@@ -46,19 +46,29 @@ VALID_SCOPE_ACCESS_LEVELS = {"admin", "read", "write"}
 COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
     {
         "code": "workspace.dashboard",
-        "name": "产品看板",
+        "name": "产品研发看板",
         "path": "/welcome",
-        "parent_code": None,
+        "parent_code": "delivery",
         "menu_type": "page",
-        "sort_order": 10,
+        "sort_order": 30,
         "required_permissions": ["workspace.read"],
+        "status": "active",
+    },
+    {
+        "code": "ai_workspace",
+        "name": "AI 工作台",
+        "path": "",
+        "parent_code": None,
+        "menu_type": "group",
+        "sort_order": 15,
+        "required_permissions": ["assistant.chat"],
         "status": "active",
     },
     {
         "code": "assistant.chat",
         "name": "AI 助手",
         "path": "/assistant",
-        "parent_code": None,
+        "parent_code": "ai_workspace",
         "menu_type": "page",
         "sort_order": 15,
         "required_permissions": ["assistant.chat"],
@@ -68,7 +78,7 @@ COMPATIBILITY_MENU_RESOURCES: list[dict[str, Any]] = [
         "code": "assistant.drafts",
         "name": "草案任务台",
         "path": "/assistant/drafts",
-        "parent_code": None,
+        "parent_code": "ai_workspace",
         "menu_type": "page",
         "sort_order": 16,
         "required_permissions": ["assistant.chat"],
@@ -581,3 +591,10 @@ COMPATIBILITY_ROLE_SCOPES: dict[str, list[dict[str, str]]] = {
     ],
     "viewer": [{"scope_type": "self", "scope_id": "*", "access_level": "read"}],
 }
+
+
+# Migration 136 groups assistant.chat and assistant.drafts under ai_workspace.
+# Keep memory-mode grants aligned with role_menu_grants in PostgreSQL.
+for _menu_grants in COMPATIBILITY_ROLE_MENU_GRANTS.values():
+    if "assistant.chat" in _menu_grants or "assistant.drafts" in _menu_grants:
+        _menu_grants.add("ai_workspace")

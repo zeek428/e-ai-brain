@@ -67,7 +67,7 @@ describe('AI Brain auth flow and routes', () => {
     expect(routes).toContain("component: './Help'");
     expect(routes).toContain('layout: false');
     expect(routes).toContain("path: '/welcome'");
-    expect(routes).toContain("name: '产品看板'");
+    expect(routes).toContain("name: '产品研发看板'");
     expect(routes).toContain("path: '/assistant'");
     expect(routes).toContain("name: 'AI 助手'");
     expect(routes).toContain("component: './Assistant'");

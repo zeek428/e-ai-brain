@@ -41,7 +41,7 @@ export const helpGroups: HelpGroup[] = [
         screenshots: [
           {
             alt: '快速开始首页截图',
-            caption: '首次进入后可从产品看板、顶部帮助入口和头像菜单开始熟悉系统。',
+            caption: '首次进入后可从产品研发看板、顶部帮助入口和头像菜单开始熟悉系统。',
             src: '/help/screenshots/help-getting-started.png',
           },
         ],
@@ -59,7 +59,8 @@ export const helpGroups: HelpGroup[] = [
           {
             heading: '推荐使用顺序',
             body: [
-              '先在产品看板查看产品范围、交付负载和风险压力。',
+              '先在“需求交付 / 产品研发看板”查看产品范围、交付负载和风险压力。',
+              '在“AI 工作台”下使用 AI 助手对话，或到草案任务台处理生成结果。',
               '再进入需求交付或产品资产处理具体需求、任务、Bug、知识和产品配置。',
               '出现接口异常、权限拒绝或执行失败时，优先查看审计与运行、执行诊断和帮助中心 FAQ。',
             ],
@@ -106,18 +107,18 @@ export const helpGroups: HelpGroup[] = [
     articles: [
       {
         key: 'dashboard',
-        keywords: ['产品看板', '趋势', '风险', '产品范围', '治理优先级'],
-        role: '具备产品看板读取权限的用户',
+        keywords: ['产品研发看板', '产品看板', '趋势', '风险', '产品范围', '治理优先级'],
+        role: '具备产品研发看板读取权限的用户',
         route: '/welcome',
         screenshots: [
           {
-            alt: '产品看板页面截图',
-            caption: '产品看板汇总产品范围内的交付、风险、工程活跃和用户声音趋势。',
+            alt: '产品研发看板页面截图',
+            caption: '产品研发看板汇总产品范围内的交付、风险、工程活跃和用户声音趋势。',
             src: '/help/screenshots/help-dashboard.png',
           },
         ],
         summary: '从管理视角查看交付、风险、工程活跃和用户声音。',
-        title: '产品看板',
+        title: '产品研发看板',
         sections: [
           {
             heading: '页面重点',

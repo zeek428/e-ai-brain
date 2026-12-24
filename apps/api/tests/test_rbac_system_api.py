@@ -801,7 +801,7 @@ def test_role_detail_includes_readable_access_preview():
     assert preview["diagnostics"][0]["code"] == "menu_permission_gap"
     assert {
         "code": "workspace.dashboard",
-        "name": "产品看板",
+        "name": "产品研发看板",
         "path": "/welcome",
         "required_permissions": ["workspace.read"],
     }.items() <= preview["visible_menus"][0].items()
@@ -969,7 +969,7 @@ def test_user_menu_preview_explains_visible_and_blocked_menus():
             "code": "workspace.dashboard",
             "message": "菜单已授权，但缺少菜单所需权限点",
             "missing_permission_codes": ["workspace.read"],
-            "name": "产品看板",
+            "name": "产品研发看板",
             "path": "/welcome",
             "reason": "permission_missing",
             "required_permission_codes": ["workspace.read"],

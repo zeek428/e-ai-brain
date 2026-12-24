@@ -46,7 +46,7 @@ const routes = [
   },
   {
     path: '/welcome',
-    name: '产品看板',
+    name: '产品研发看板',
     icon: 'HomeOutlined',
     component: './Dashboard',
   },

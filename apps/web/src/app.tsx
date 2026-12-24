@@ -3,6 +3,7 @@ import {
   LogoutOutlined,
   ProfileOutlined,
   QuestionCircleOutlined,
+  RobotOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { ConfigProvider, Dropdown, theme } from 'antd';
@@ -128,6 +129,67 @@ function filterMenuDataByAuthorization(
   );
 }
 
+// Virtual menu groups: keep existing route URLs untouched while grouping
+// related top-level pages under one submenu. Mirrors migration 136's
+// ai_workspace group (which has no path of its own).
+const VIRTUAL_MENU_GROUPS = [
+  {
+    key: '/ai-workspace',
+    path: '/ai-workspace',
+    name: 'AI 工作台',
+    icon: <RobotOutlined />,
+    childPaths: ['/assistant', '/assistant/drafts'],
+  },
+];
+
+// Reparent rules: move a top-level route under another menu without changing
+// its URL. Umi requires absolute child paths to start with the parent path,
+// so /welcome cannot be nested under /delivery in config/routes.ts.
+const MENU_REPARENT_RULES = [
+  { path: '/welcome', underName: '需求交付', name: '产品研发看板' },
+];
+
+function groupMenuData(menuData: MenuRoute[]): MenuRoute[] {
+  let result = menuData;
+  for (const rule of MENU_REPARENT_RULES) {
+    const item = result.find((route) => route.path === rule.path);
+    const parent = result.find((route) => route.name === rule.underName);
+    if (!item || !parent) {
+      continue;
+    }
+    result = result.filter((route) => route.path !== rule.path);
+    const moved = { ...item, name: rule.name };
+    const updatedParent: MenuRoute = parent.routes
+      ? { ...parent, routes: [moved, ...parent.routes] }
+      : { ...parent, children: [moved, ...(parent.children ?? [])] };
+    result = result.map((route) => (route === parent ? updatedParent : route));
+  }
+  for (const group of VIRTUAL_MENU_GROUPS) {
+    const children = result.filter(
+      (route) => route.path && group.childPaths.includes(route.path),
+    );
+    if (!children.length) {
+      continue;
+    }
+    const childPaths = new Set(children.map((route) => route.path));
+    const rest = result.filter((route) => !childPaths.has(route.path));
+    const insertAt = rest.findIndex((route) => route.name === '个人工作台') + 1;
+    const insertIndex = insertAt > 0 ? insertAt : 0;
+    result = [
+      ...rest.slice(0, insertIndex),
+      {
+        key: group.key,
+        path: group.path,
+        name: group.name,
+        icon: group.icon,
+        children,
+      },
+      ...rest.slice(insertIndex),
+    ];
+  }
+  return result;
+}
+
 export async function getInitialState(): Promise<InitialState> {
   if (getAccessToken()) {
     try {
@@ -246,10 +308,12 @@ export const layout = ({ initialState }: { initialState?: InitialState }) => ({
   menuDataRender: (menuData: MenuRoute[]) => {
     const storedUser = getStoredCurrentUser();
     const currentMenuTree = selectCurrentMenuTree(initialState?.currentUser, storedUser);
-    return filterMenuDataByAuthorization(
-      menuData,
-      currentMenuTree,
-      Boolean(storedUser) || initialState?.currentUser?.isAuthenticated,
+    return groupMenuData(
+      filterMenuDataByAuthorization(
+        menuData,
+        currentMenuTree,
+        Boolean(storedUser) || initialState?.currentUser?.isAuthenticated,
+      ),
     );
   },
   menuFooterRender: () => <span className="menu-footer">IT AI Brain v1</span>,

@@ -216,12 +216,12 @@ describe('Dashboard page', () => {
     expect(screen.queryByRole('heading', { level: 1, name: '欢迎' })).not.toBeInTheDocument();
     expect(screen.queryByText('欢迎使用 AI Brain')).not.toBeInTheDocument();
     expect(screen.queryByText('从左侧菜单进入任务中心、需求交付、产品资产和运维治理。')).not.toBeInTheDocument();
-    expect(await screen.findByText('产品看板')).toBeInTheDocument();
+    expect(await screen.findByText('产品研发看板')).toBeInTheDocument();
     expect(screen.getByText('生成时间：2026-06-09 10:14:34')).toBeInTheDocument();
     expect(screen.queryByText(/真实数据窗口/)).not.toBeInTheDocument();
     expect(screen.queryByText(/实时刷新/)).not.toBeInTheDocument();
     expect(screen.queryByText(/57ms/)).not.toBeInTheDocument();
-    const dashboardMetrics = screen.getByRole('list', { name: '产品看板指标' });
+    const dashboardMetrics = screen.getByRole('list', { name: '产品研发看板指标' });
     expect(dashboardMetrics).toHaveClass('dashboard-focus-grid');
     expect(dashboardMetrics.querySelectorAll('.dashboard-focus-card')).toHaveLength(4);
     expect(screen.getByText('健康结论')).toBeInTheDocument();
@@ -407,7 +407,7 @@ describe('Dashboard page', () => {
 
     render(<DashboardPage />);
 
-    expect(await screen.findByText('产品看板')).toBeInTheDocument();
+    expect(await screen.findByText('产品研发看板')).toBeInTheDocument();
     await waitFor(() =>
       expect(fetchMock.mock.calls.map(([path]) => path)).toContain('/api/products?active_only=true&page_size=100'),
     );
