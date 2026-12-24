@@ -541,6 +541,8 @@ COMPATIBILITY_ROLE_MENU_GRANTS: dict[str, set[str]] = {
         "task",
         "task.center",
         "delivery",
+        "delivery.requirements",
+        "delivery.versions",
         "delivery.bugs",
         "governance",
         "governance.deployments",

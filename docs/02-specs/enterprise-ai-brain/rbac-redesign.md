@@ -434,10 +434,10 @@ v1.2 预置以下开发相关角色，解决测试、开发、发布职责被 `r
 
 | 新 code | 中文名称 | 定位 | 默认权限点 | 默认数据范围 |
 |---------|----------|------|------------|--------------|
-| `developer` | 开发工程师 | 承接技术方案后的开发计划、代码开发辅助、缺陷修复和研发知识查询。 | `task.read`、`task.create`、`task.execute`、`bug.read`、`knowledge.search` | 授权产品、版本或模块。 |
-| `test_owner` | 测试负责人 | 负责测试计划、自动化测试任务确认、测试 Bug 管理和质量门禁。 | `task.read`、`task.create`、`review.decide`、`test.case.manage`、`test.execution.manage`、`test.bug.verify`、`bug.manage` | 授权产品、版本或模块；可确认分配给自己的测试 Review。 |
-| `tester` | 测试人员 | 执行人工测试、登记 Bug、验证修复结果和查看测试相关任务。 | `task.read`、`test.read`、`test.execution.manage`、`test.bug.verify`、`bug.read`、`bug.manage` | 授权产品、版本或模块；默认不具备需求审批、任务启动或发布确认权限。 |
-| `release_owner` | 发布负责人 | 负责发布评估、发布确认、上线后分析和发布风险复核。 | `task.read`、`release.readiness.manage`、`release.decide`、`devops.read`、`bug.read` | 授权产品或版本；可读取同版本发布、日志和未关闭 Bug。 |
+| `developer` | 开发工程师 | 承接技术方案后的开发计划、代码开发辅助、缺陷修复和研发知识查询。 | `product.read`、`task.read`、`task.create`、`task.execute`、`bug.read`、`knowledge.search` | 授权产品、版本或模块。 |
+| `test_owner` | 测试负责人 | 负责测试计划、自动化测试任务确认、测试 Bug 管理和质量门禁。 | `product.read`、`requirement.read`、`requirement.create`、`task.read`、`task.create`、`task.execute`、`task.retry`、`review.decide`、`test.read`、`test.case.manage`、`test.execution.manage`、`test.bug.verify`、`bug.read`、`bug.manage` | 授权产品、版本或模块；可创建需求并确认分配给自己的测试 Review。 |
+| `tester` | 测试人员 | 执行人工测试、登记 Bug、验证修复结果和查看测试相关任务。 | `product.read`、`task.read`、`test.read`、`test.execution.manage`、`test.bug.verify`、`bug.read`、`bug.manage` | 授权产品、版本或模块；默认不具备需求创建/审批、任务启动或发布确认权限。 |
+| `release_owner` | 发布负责人 | 负责发布评估、发布确认、上线后分析和发布风险复核。 | `product.read`、`task.read`、`release.readiness.manage`、`release.decide`、`devops.read`、`bug.read` | 授权产品或版本；可读取同版本发布、日志和未关闭 Bug。 |
 
 测试相关动作的权限边界：
 

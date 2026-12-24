@@ -1083,4 +1083,97 @@ describe('bug management page', () => {
     expect(within(row as HTMLElement).getByText('测试人员 (tester)')).toBeInTheDocument();
     expect(within(row as HTMLElement).getByText('AI Brain Admin (admin@example.com)')).toBeInTheDocument();
   });
+  it('shows register and edit entries for test owners with bug.manage permission', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      if (path === '/api/bugs/assignee-candidates' && method === 'GET') {
+        return assigneeCandidatesResponse();
+      }
+      if (path.startsWith('/api/products?') && path.includes('active_only=true')) {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                code: 'API-PRODUCT',
+                id: 'product_api',
+                name: '接口产品',
+                owner_team: 'API Team',
+                status: 'active',
+              },
+            ],
+            total: 1,
+          },
+        });
+      }
+      if (path === '/api/product-versions' || path.startsWith('/api/product-versions?')) {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                code: 'v1',
+                id: 'version_api',
+                name: 'v1 MVP',
+                product_code: 'API-PRODUCT',
+                product_id: 'product_api',
+                product_name: '接口产品',
+                status: 'testing',
+              },
+            ],
+            total: 1,
+          },
+        });
+      }
+      if ((path === '/api/bugs' || path.startsWith('/api/bugs?')) && method === 'GET') {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                assignee: 'tester',
+                created_at: '2026-06-04T08:00:00+00:00',
+                description: '测试负责人可处理的 Bug。',
+                id: 'bug_qa',
+                module_code: 'checkout',
+                product_id: 'product_api',
+                reproduce_steps: [],
+                severity: 'major',
+                source: 'manual_test',
+                status: 'open',
+                title: '测试负责人可编辑 Bug',
+                version_id: 'version_api',
+                version_name: 'v1 MVP',
+              },
+            ],
+            page: 1,
+            page_size: 10,
+            total: 1,
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch call: ${path} ${method}`);
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-test-owner');
+    saveCurrentUser({
+      display_name: '测试负责人',
+      id: 'user_test_owner',
+      permissions: ['bug.manage', 'bug.read', 'product.read'],
+      roles: ['test_owner'],
+      username: 'test.owner@example.com',
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<BugsPage />);
+
+    expect(await screen.findByText('测试负责人可编辑 Bug')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /登记 Bug/ })).toBeInTheDocument();
+    const bugRow = screen.getByText('测试负责人可编辑 Bug').closest('tr');
+    expect(bugRow).not.toBeNull();
+    expect(within(bugRow as HTMLElement).getByRole('button', { name: /编辑/ })).toBeInTheDocument();
+  });
+
 });

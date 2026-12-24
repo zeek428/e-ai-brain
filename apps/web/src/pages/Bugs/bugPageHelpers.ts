@@ -253,6 +253,8 @@ export function canManageBugResources(user: CurrentUserResponse | undefined) {
     roles.has('admin') ||
     roles.has('product_owner') ||
     roles.has('rd_owner') ||
+    roles.has('test_owner') ||
+    roles.has('tester') ||
     permissions.has('system.admin') ||
     permissions.has('bug.manage')
   );

@@ -55,14 +55,67 @@ export const writebackStatusLabels: Record<string, { color: string; label: strin
   not_written: { color: 'default', label: '未写回' },
 };
 
-const taskOperationRoles = new Set(['product_owner', 'rd_owner', 'reviewer']);
+const taskOperationRoles = new Set(['product_owner', 'rd_owner', 'reviewer', 'test_owner']);
 
-export function hasTaskOperationRole(user: CurrentUserResponse | undefined) {
-  const roles = new Set(user?.roles ?? []);
-  if (roles.has('admin')) {
+function userHasTaskGrant(
+  user: CurrentUserResponse | undefined,
+  permissions: string[],
+  roles: Set<string>,
+) {
+  const userRoles = new Set(user?.roles ?? []);
+  if (userRoles.has('admin')) {
     return true;
   }
-  return Array.from(taskOperationRoles).some((role) => roles.has(role));
+  const userPermissions = new Set(user?.permissions ?? []);
+  if (userPermissions.has('system.admin')) {
+    return true;
+  }
+  if (permissions.some((permission) => userPermissions.has(permission))) {
+    return true;
+  }
+  return Array.from(roles).some((role) => userRoles.has(role));
+}
+
+// 权限点优先：后端按 task.execute / task.cancel / task.retry / review.decide 分别校验，
+// 角色集合作为历史快照（localStorage 缺 permissions 字段时）的兼容兜底。
+export function hasTaskStartPermission(user: CurrentUserResponse | undefined) {
+  return userHasTaskGrant(user, ['task.execute'], new Set(['product_owner', 'rd_owner']));
+}
+
+export function hasTaskCancelPermission(user: CurrentUserResponse | undefined) {
+  return userHasTaskGrant(user, ['task.cancel'], new Set(['product_owner', 'rd_owner']));
+}
+
+export function hasTaskRetryPermission(user: CurrentUserResponse | undefined) {
+  return userHasTaskGrant(user, ['task.retry'], new Set(['product_owner', 'rd_owner']));
+}
+
+export function hasTaskReviewPermission(user: CurrentUserResponse | undefined) {
+  return userHasTaskGrant(
+    user,
+    ['review.decide'],
+    new Set(['product_owner', 'rd_owner', 'reviewer', 'test_owner']),
+  );
+}
+
+export function hasTaskCreatePermission(user: CurrentUserResponse | undefined) {
+  return userHasTaskGrant(
+    user,
+    ['task.create'],
+    new Set(['product_owner', 'rd_owner', 'test_owner', 'developer']),
+  );
+}
+
+export function hasTaskOperationRole(user: CurrentUserResponse | undefined) {
+  if (userHasTaskGrant(user, [], taskOperationRoles)) {
+    return true;
+  }
+  return (
+    hasTaskStartPermission(user) ||
+    hasTaskCancelPermission(user) ||
+    hasTaskRetryPermission(user) ||
+    hasTaskReviewPermission(user)
+  );
 }
 
 export type TaskActionItem = {

@@ -69,6 +69,7 @@ import {
   type TaskCenterTaskRecord,
 } from '../../services/aiBrain';
 import { formatMutationError } from '../../utils/managementCrud';
+import { navigateTo } from '../../utils/navigation';
 import {
   TaskDetailModal,
   type TaskDetailDialogState,
@@ -82,7 +83,12 @@ import {
   formatPermissionDiagnostics,
   formatRiskSummary,
   formatSnapshotDiffSummary,
+  hasTaskCancelPermission,
+  hasTaskCreatePermission,
   hasTaskOperationRole,
+  hasTaskRetryPermission,
+  hasTaskReviewPermission,
+  hasTaskStartPermission,
   splitTextLines,
   taskBatchCancellableStatuses,
   taskBatchRetryableFailureSteps,
@@ -202,7 +208,17 @@ export default function TaskCenterPage() {
     status: 'ready',
   });
   const [currentUser, setCurrentUser] = useState<CurrentUserResponse | undefined>(() => getStoredCurrentUser());
-  const canOperateTasks = useMemo(() => hasTaskOperationRole(currentUser), [currentUser]);
+  const taskPermissions = useMemo(
+    () => ({
+      cancel: hasTaskCancelPermission(currentUser),
+      create: hasTaskCreatePermission(currentUser),
+      operate: hasTaskOperationRole(currentUser),
+      retry: hasTaskRetryPermission(currentUser),
+      review: hasTaskReviewPermission(currentUser),
+      start: hasTaskStartPermission(currentUser),
+    }),
+    [currentUser],
+  );
   const taskDeepLinkId = useMemo(
     () => new URLSearchParams(window.location.search).get('task_id')?.trim() || undefined,
     [],
@@ -929,7 +945,7 @@ export default function TaskCenterPage() {
       onClick: closeAndRun(() => handleOpenTaskDetail(selectedActionTask)),
     });
 
-    if (!canOperateTasks) {
+    if (!taskPermissions.operate) {
       return actions;
     }
 
@@ -937,7 +953,7 @@ export default function TaskCenterPage() {
       return actions;
     }
 
-    if (selectedActionTask.status === 'draft') {
+    if (selectedActionTask.status === 'draft' && taskPermissions.start) {
       actions.push({
         key: 'start',
         label: '启动任务',
@@ -949,7 +965,8 @@ export default function TaskCenterPage() {
     if (
       selectedActionTask.status === 'failed' &&
       selectedActionTask.currentStep !== undefined &&
-      taskBatchRetryableFailureSteps.has(selectedActionTask.currentStep)
+      taskBatchRetryableFailureSteps.has(selectedActionTask.currentStep) &&
+      taskPermissions.retry
     ) {
       actions.push({
         key: 'retry',
@@ -959,7 +976,7 @@ export default function TaskCenterPage() {
       });
     }
 
-    if (selectedActionTask.status === 'waiting_review') {
+    if (selectedActionTask.status === 'waiting_review' && taskPermissions.review) {
       actions.push({
         key: 'review',
         label: '确认输出',
@@ -977,7 +994,7 @@ export default function TaskCenterPage() {
       });
     }
 
-    if (taskBatchCancellableStatuses.has(selectedActionTask.status)) {
+    if (taskBatchCancellableStatuses.has(selectedActionTask.status) && taskPermissions.cancel) {
       actions.push({
         danger: true,
         key: 'cancel',
@@ -1074,7 +1091,11 @@ export default function TaskCenterPage() {
     handleOpenTaskDetail,
     handleOpenWriteback,
     handleStartTask,
-    canOperateTasks,
+    taskPermissions.cancel,
+    taskPermissions.operate,
+    taskPermissions.retry,
+    taskPermissions.review,
+    taskPermissions.start,
     openSubmitMoreInfoDialog,
     openReviewDialog,
     selectedActionTask,
@@ -1173,7 +1194,7 @@ export default function TaskCenterPage() {
         title: '操作',
         valueType: 'option',
         render: (_, row) =>
-          canOperateTasks ? (
+          taskPermissions.review ? (
             <Space className="task-review-actions" size={4} wrap={false}>
               <Button
                 disabled={Boolean(approvingReviewId)}
@@ -1198,7 +1219,7 @@ export default function TaskCenterPage() {
       },
     ],
     [
-      canOperateTasks,
+      taskPermissions.review,
       approvingReviewId,
       handleApproveReview,
       openEditApproveDialog,
@@ -1265,17 +1286,21 @@ export default function TaskCenterPage() {
           total: taskRowsState.total,
         }}
         rowKey="id"
-        rowSelection={canOperateTasks
+        rowSelection={taskPermissions.cancel || taskPermissions.retry
           ? {
               getCheckboxProps: (row) => ({
                 disabled:
                   isV2CollaborationTask(row) ||
-                  !taskBatchCancellableStatuses.has(row.status) &&
-                  !(
-                    row.status === 'failed' &&
-                    row.currentStep !== undefined &&
-                    taskBatchRetryableFailureSteps.has(row.currentStep)
-                  ),
+                  (taskPermissions.cancel
+                    ? !taskBatchCancellableStatuses.has(row.status)
+                    : true) &&
+                  (taskPermissions.retry
+                    ? !(
+                        row.status === 'failed' &&
+                        row.currentStep !== undefined &&
+                        taskBatchRetryableFailureSteps.has(row.currentStep)
+                      )
+                    : true),
               }),
               onChange: (keys) => setSelectedTaskRowKeys(keys),
               selectedRowKeys: selectedTaskRowKeys,
@@ -1283,28 +1308,19 @@ export default function TaskCenterPage() {
           : undefined}
         tableTitle="任务列表"
         title="研发任务"
-        toolbarActions={canOperateTasks
-          ? [
-              <Button
-                disabled={!selectedBatchRetryableTasks.length}
-                key="batch-retry"
-                onClick={() => void handleBatchRetryTasks()}
-              >
-                批量重试
-              </Button>,
-              <Button
-                danger
-                disabled={!selectedBatchCancellableTasks.length}
-                key="batch-cancel"
-                onClick={() => void handleBatchCancelTasks()}
-              >
-                批量取消
-              </Button>,
-              <Button key="pending-reviews" onClick={() => openReviewDialog()}>
-                待确认
-              </Button>,
-            ]
-          : []}
+        onPrimaryAction={taskPermissions.create ? () => navigateTo('/delivery/requirements?create=1') : undefined}
+        primaryAction={taskPermissions.create ? '新增任务' : undefined}
+        toolbarActions={[
+          ...(taskPermissions.retry
+            ? [<Button disabled={!selectedBatchRetryableTasks.length} key="batch-retry" onClick={() => void handleBatchRetryTasks()}>批量重试</Button>]
+            : []),
+          ...(taskPermissions.cancel
+            ? [<Button danger disabled={!selectedBatchCancellableTasks.length} key="batch-cancel" onClick={() => void handleBatchCancelTasks()}>批量取消</Button>]
+            : []),
+          ...(taskPermissions.review
+            ? [<Button key="pending-reviews" onClick={() => openReviewDialog()}>待确认</Button>]
+            : []),
+        ]}
       />
 
       <Modal
@@ -1508,7 +1524,7 @@ export default function TaskCenterPage() {
       <TaskDetailModal
         dialog={taskDetailDialog}
         onClose={() => setTaskDetailDialog(undefined)}
-        onOpenPendingReview={canOperateTasks ? handleOpenTaskPendingReview : undefined}
+        onOpenPendingReview={taskPermissions.review ? handleOpenTaskPendingReview : undefined}
         onRequestAgentTakeover={handleRequestAgentTakeover}
         takeoverLoading={agentTakeoverLoading}
         taskStatusLabels={taskStatusLabels}

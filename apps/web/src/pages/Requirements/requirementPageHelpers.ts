@@ -114,15 +114,25 @@ export const requirementSourceLabels = requirementSourceOptions.reduce<Record<st
   {},
 );
 
-export const requirementWriteRoles = new Set(['product_owner', 'rd_owner']);
+export const requirementWriteRoles = new Set(['product_owner', 'rd_owner', 'test_owner']);
 export const requirementRejectRoles = new Set(['product_owner']);
 
+// 权限点优先：后端接口以 requirement.create / requirement.approve 作为最终边界，
+// 角色集合仅作为历史快照（localStorage 缺 permissions 字段时）的兼容兜底。
 export function hasAnyRequirementRole(
   user: CurrentUserResponse | undefined,
   allowedRoles: Set<string>,
+  allowedPermissions: string[] = [],
 ) {
   const roles = new Set(user?.roles ?? []);
   if (roles.has('admin')) {
+    return true;
+  }
+  const permissions = new Set(user?.permissions ?? []);
+  if (permissions.has('system.admin')) {
+    return true;
+  }
+  if (allowedPermissions.some((permission) => permissions.has(permission))) {
     return true;
   }
   return Array.from(allowedRoles).some((role) => roles.has(role));

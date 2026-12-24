@@ -310,6 +310,7 @@ def test_role_definitions_keep_new_roles_within_reviewed_defaults():
 
     expected_permissions = {
         "developer": {
+            "product.read",
             "task.read",
             "task.create",
             "task.execute",
@@ -319,12 +320,20 @@ def test_role_definitions_keep_new_roles_within_reviewed_defaults():
             "workspace.read",
         },
         "test_owner": {
+            "product.read",
+            "requirement.read",
+            "requirement.create",
+            "delivery.requirement_assessments.read",
             "task.read",
             "task.create",
+            "task.execute",
+            "task.retry",
             "review.decide",
             "bug.read",
+            "bug.manage",
             "deployment.read",
             "deployment.create",
+            "test.read",
             "test.case.manage",
             "test.execution.manage",
             "test.bug.verify",
@@ -333,8 +342,10 @@ def test_role_definitions_keep_new_roles_within_reviewed_defaults():
             "workspace.read",
         },
         "tester": {
+            "product.read",
             "task.read",
             "bug.read",
+            "bug.manage",
             "deployment.read",
             "test.read",
             "test.execution.manage",
@@ -344,6 +355,7 @@ def test_role_definitions_keep_new_roles_within_reviewed_defaults():
             "workspace.read",
         },
         "release_owner": {
+            "product.read",
             "task.read",
             "bug.read",
             "release.readiness.manage",
@@ -364,9 +376,13 @@ def test_role_definitions_keep_new_roles_within_reviewed_defaults():
 
     forbidden_permissions = {
         "developer": {"bug.manage", "knowledge.manage", "workspace.write"},
-        "test_owner": {"bug.manage", "system.scheduled_jobs.manage", "workspace.write"},
+        "test_owner": {
+            "system.scheduled_jobs.manage",
+            "workspace.write",
+            "requirement.approve",
+            "deployment.execute",
+        },
         "tester": {
-            "bug.manage",
             "task.create",
             "task.execute",
             "review.decide",

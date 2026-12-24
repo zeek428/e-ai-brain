@@ -8,7 +8,7 @@ import {
 } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
 import { Alert, Button, Dropdown, Form, Input, Modal, Select, Space, Spin, message } from 'antd';
-import { type Key, useCallback, useEffect, useMemo, useState } from 'react';
+import { type Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ManagementBatchResultModal, type ManagementBatchResult } from '../../components/ManagementBatchResultModal';
 import { ManagementListPage, StatusTag, type ManagementListQuery } from '../../components/ManagementListPage';
@@ -104,11 +104,11 @@ export default function RequirementsPage() {
   const selectedProductId = Form.useWatch('product_id', form);
   const selectedBatchProductId = Form.useWatch('product_id', batchForm);
   const canWriteRequirements = useMemo(
-    () => hasAnyRequirementRole(currentUser, requirementWriteRoles),
+    () => hasAnyRequirementRole(currentUser, requirementWriteRoles, ['requirement.create']),
     [currentUser],
   );
   const canRejectRequirements = useMemo(
-    () => hasAnyRequirementRole(currentUser, requirementRejectRoles),
+    () => hasAnyRequirementRole(currentUser, requirementRejectRoles, ['requirement.approve']),
     [currentUser],
   );
   const selectedProduct = useMemo(
@@ -247,6 +247,26 @@ export default function RequirementsPage() {
     });
     setIsModalOpen(true);
   }, [ensureCanWriteRequirements, form, productContexts]);
+
+  const openCreateModalRef = useRef(openCreateModal);
+  openCreateModalRef.current = openCreateModal;
+  const createDeepLinkHandledRef = useRef(false);
+
+  useEffect(() => {
+    if (createDeepLinkHandledRef.current) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('create') !== '1') {
+      return;
+    }
+    // 等产品上下文加载完成再打开弹窗，避免「所属产品」下拉为空。
+    if (productContextStatus === 'loading') {
+      return;
+    }
+    createDeepLinkHandledRef.current = true;
+    openCreateModalRef.current();
+  }, [productContextStatus]);
 
   const handleProductChange = useCallback(() => {
     form.setFieldsValue({

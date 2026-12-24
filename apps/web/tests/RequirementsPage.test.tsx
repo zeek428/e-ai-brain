@@ -17,6 +17,17 @@ function grantRequirementWriteAccess() {
   });
 }
 
+function grantTestOwnerAccess() {
+  window.localStorage.setItem('ai_brain_access_token', 'token-test-owner');
+  saveCurrentUser({
+    display_name: '测试负责人',
+    id: 'user_test_owner',
+    permissions: ['product.read', 'requirement.read', 'requirement.create'],
+    roles: ['test_owner'],
+    username: 'test.owner@example.com',
+  });
+}
+
 afterEach(() => {
   Modal.destroyAll();
   message.destroy();
@@ -956,6 +967,42 @@ describe('RequirementsPage', () => {
     expect(fetchMock.mock.calls.map(([path]) => path)).toContain(
       '/api/requirements?version_id=version_assistant_history&page=1&page_size=100&sort_by=created_at&sort_order=desc',
     );
+  });
+
+  it('shows the create-requirement entry for test owners and opens it from the create deep link', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      const method = init?.method ?? 'GET';
+      expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-test-owner' });
+      if (path.startsWith('/api/products?active_only=true')) {
+        return jsonResponse({
+          data: {
+            items: [{ code: 'API-PRODUCT', id: 'product_api', name: '接口产品', status: 'active' }],
+            total: 1,
+          },
+        });
+      }
+      if (path === '/api/product-versions' || path.startsWith('/api/product-versions?')) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if ((path === '/api/requirements' || path.startsWith('/api/requirements?')) && method === 'GET') {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      throw new Error(`Unexpected fetch call: ${path}`);
+    });
+    grantTestOwnerAccess();
+    vi.stubGlobal('fetch', fetchMock);
+    window.history.pushState({}, '', '/delivery/requirements?create=1');
+
+    render(<RequirementsPage />);
+
+    expect(await screen.findByRole('button', { name: /新增需求/ })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: '新增需求' })).toBeInTheDocument();
   });
 
 });

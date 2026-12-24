@@ -1761,4 +1761,76 @@ describe('TaskCenterPage', () => {
     );
   });
 
+  it('shows the new-task entry and review toolbar for test owners with task.create and review.decide', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-test-owner' });
+      if (path.startsWith('/api/reviews/pending')) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (
+        path === '/api/products?active_only=true' ||
+        path === '/api/products?active_only=true&page_size=100'
+      ) {
+        return jsonResponse({
+          data: {
+            items: [{ code: 'AI-BRAIN', id: 'product_api', name: 'AI Brain 产品' }],
+            total: 1,
+          },
+        });
+      }
+      if (path === '/api/product-versions' || path.startsWith('/api/product-versions?')) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if (path.startsWith('/api/ai-tasks?page=1&page_size=10')) {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                created_at: '2026-06-04T09:00:00+00:00',
+                current_step: 'executor_completed',
+                id: 'task_qa',
+                product_id: 'product_api',
+                product_name: 'AI Brain 产品',
+                requirement_id: 'requirement_api',
+                status: 'waiting_review',
+                task_type: 'automated_testing',
+                title: '测试负责人可见任务',
+              },
+            ],
+            page: 1,
+            page_size: 10,
+            total: 1,
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch call: ${String(input)}`);
+    });
+    window.localStorage.setItem('ai_brain_access_token', 'token-test-owner');
+    window.localStorage.setItem(
+      'ai_brain_current_user',
+      JSON.stringify({
+        display_name: '测试负责人',
+        id: 'user_test_owner',
+        permissions: ['task.create', 'task.read', 'task.retry', 'review.decide'],
+        roles: ['test_owner'],
+        username: 'test.owner@example.com',
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<TaskCenterPage />);
+
+    expect(await screen.findByText('测试负责人可见任务')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增任务' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '待确认' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '批量重试' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '批量取消' })).not.toBeInTheDocument();
+  });
+
 });

@@ -266,10 +266,27 @@ def _issue_login_response(
             "access_token": access_token,
             "token_type": "bearer",
             "expires_in": settings.access_token_expire_seconds,
-            "user": _public_user(user),
+            "user": _login_user_payload(request, user),
         },
         get_trace_id(request),
     )
+
+
+def _login_user_payload(request: Request, user: dict[str, Any]) -> dict[str, Any]:
+    """Public user fields plus the permission snapshot used for page entry checks.
+
+    Menu tree and route permissions are intentionally left to ``/api/auth/me``;
+    keeping them out of the login payload avoids touching menu resources during
+    authentication and keeps the login response lightweight.
+    """
+    payload = _public_user(user)
+    try:
+        _, snapshot = _authorization_context(request, user)
+    except Exception:  # pragma: no cover - defensive for partially configured runtimes
+        return payload
+    payload["permissions"] = sorted(snapshot.permissions)
+    payload["scope_summary"] = snapshot.scopes
+    return payload
 
 
 def _safe_redirect_path(redirect: str | None, *, default: str = "/welcome") -> str:
