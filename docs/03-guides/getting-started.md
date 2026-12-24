@@ -35,7 +35,7 @@
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/zeek428/e-ai-brain.git
+git clone http://192.168.2.120:81/ai-group/it-ai-brain.git
 cd e-ai-brain
 ```
 
