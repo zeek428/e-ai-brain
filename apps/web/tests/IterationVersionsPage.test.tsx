@@ -5,6 +5,39 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import './proComponentsMock';
 
 import IterationVersionsPage from '../src/pages/IterationVersions';
+import { saveCurrentUser } from '../src/services/aiBrain';
+
+function grantVersionManageAccess(role: 'product_owner' | 'rd_owner') {
+  window.localStorage.setItem('ai_brain_access_token', `token-${role}`);
+  saveCurrentUser({
+    display_name: role === 'rd_owner' ? '研发负责人' : '产品负责人',
+    id: `user_${role}`,
+    roles: [role],
+    username: `${role}.version@example.com`,
+  });
+}
+
+function grantTestOwnerAccess() {
+  window.localStorage.setItem('ai_brain_access_token', 'token-test-owner');
+  saveCurrentUser({
+    display_name: '测试负责人',
+    id: 'user_test_owner',
+    permissions: ['product.read', 'requirement.read', 'requirement.create'],
+    roles: ['test_owner'],
+    username: 'test.owner.version@example.com',
+  });
+}
+
+// 存量用例以 admin 身份执行全部写操作，需要同时种 admin 用户供权限判断。
+function grantAdminAccess() {
+  window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+  saveCurrentUser({
+    display_name: 'Admin',
+    id: 'user_admin',
+    roles: ['admin'],
+    username: 'admin@example.com',
+  });
+}
 
 afterEach(() => {
   Modal.destroyAll();
@@ -13,6 +46,7 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   window.history.pushState({}, '', '/');
+  window.localStorage.removeItem('ai_brain_current_user');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -121,7 +155,7 @@ describe('IterationVersionsPage', () => {
       }
       return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
     });
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -255,7 +289,7 @@ describe('IterationVersionsPage', () => {
       }
       return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
     });
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -378,7 +412,7 @@ describe('IterationVersionsPage', () => {
       '',
       '/delivery/versions?branch_config_id=version_branch_config_001&version_id=version_branch',
     );
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -536,7 +570,7 @@ describe('IterationVersionsPage', () => {
       '',
       '/delivery/versions?version_id=version_dashboard&view=dashboard',
     );
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -665,7 +699,7 @@ describe('IterationVersionsPage', () => {
       }
       return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
     });
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -831,7 +865,7 @@ describe('IterationVersionsPage', () => {
       }
       return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
     });
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -1401,7 +1435,7 @@ describe('IterationVersionsPage', () => {
       }
       return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
     });
-    window.localStorage.setItem('ai_brain_access_token', 'token-admin');
+    grantAdminAccess();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IterationVersionsPage />);
@@ -1650,5 +1684,158 @@ describe('IterationVersionsPage', () => {
       '/api/product-versions/version_dashboard/dashboard',
       'GET',
     ]);
+  });
+
+  it.each([
+    ['product_owner'],
+    ['rd_owner'],
+  ] as const)(
+    'shows version write actions for %s',
+    async (role) => {
+      const jsonResponse = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        });
+      const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+        const path = String(input);
+        expect(init?.headers).toMatchObject({
+          Authorization: `Bearer token-${role}`,
+        });
+        if (
+          path === '/api/product-versions' ||
+          (path.startsWith('/api/product-versions?') && !path.includes('active_only=true'))
+        ) {
+          return jsonResponse({
+            data: {
+              items: [
+                {
+                  code: '2026-10',
+                  id: 'version_perm',
+                  name: '权限迭代',
+                  product_code: 'AI-BRAIN',
+                  product_id: 'product_api',
+                  product_name: 'AI Brain',
+                  status: 'active',
+                },
+              ],
+              total: 1,
+            },
+          });
+        }
+        if (path === '/api/products?active_only=true' || path === '/api/products?active_only=true&page_size=100') {
+          return jsonResponse({
+            data: {
+              items: [
+                {
+                  code: 'AI-BRAIN',
+                  id: 'product_api',
+                  name: 'AI Brain',
+                  status: 'active',
+                },
+              ],
+              total: 1,
+            },
+          });
+        }
+        if (
+          path === '/api/product-versions?active_only=true' ||
+          path === '/api/product-versions?active_only=true&page_size=100'
+        ) {
+          return jsonResponse({ data: { items: [], total: 0 } });
+        }
+        if ((path === '/api/requirements' || path.startsWith('/api/requirements?')) && init?.method === 'GET') {
+          return jsonResponse({ data: { items: [], total: 0 } });
+        }
+        return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
+      });
+      grantVersionManageAccess(role);
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(<IterationVersionsPage />);
+
+      const [versionRowText] = await screen.findAllByText('2026-10');
+      const versionRow = versionRowText.closest('tr') as HTMLElement;
+      expect(screen.getByRole('button', { name: '新增迭代版本' })).toBeInTheDocument();
+      expect(within(versionRow).getByRole('button', { name: /编辑/ })).toBeEnabled();
+      expect(within(versionRow).getByRole('button', { name: /推进状态/ })).toBeEnabled();
+      expect(within(versionRow).getByRole('button', { name: /代码分支/ })).toBeEnabled();
+      expect(within(versionRow).getByRole('button', { name: /删除/ })).toBeInTheDocument();
+    },
+  );
+
+  it('hides version write actions from the testing owner', async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      });
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      expect(init?.headers).toMatchObject({
+        Authorization: 'Bearer token-test-owner',
+      });
+      if (
+        path === '/api/product-versions' ||
+        (path.startsWith('/api/product-versions?') && !path.includes('active_only=true'))
+      ) {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                code: '2026-10',
+                id: 'version_perm',
+                name: '权限迭代',
+                product_code: 'AI-BRAIN',
+                product_id: 'product_api',
+                product_name: 'AI Brain',
+                status: 'active',
+              },
+            ],
+            total: 1,
+          },
+        });
+      }
+      if (path === '/api/products?active_only=true' || path === '/api/products?active_only=true&page_size=100') {
+        return jsonResponse({
+          data: {
+            items: [
+              {
+                code: 'AI-BRAIN',
+                id: 'product_api',
+                name: 'AI Brain',
+                status: 'active',
+              },
+            ],
+            total: 1,
+          },
+        });
+      }
+      if (
+        path === '/api/product-versions?active_only=true' ||
+        path === '/api/product-versions?active_only=true&page_size=100'
+      ) {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      if ((path === '/api/requirements' || path.startsWith('/api/requirements?')) && init?.method === 'GET') {
+        return jsonResponse({ data: { items: [], total: 0 } });
+      }
+      return Promise.reject(new Error(`Unexpected fetch call: ${path}`));
+    });
+    grantTestOwnerAccess();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IterationVersionsPage />);
+
+    const [versionRowText] = await screen.findAllByText('2026-10');
+    const versionRow = versionRowText.closest('tr') as HTMLElement;
+    expect(screen.queryByRole('button', { name: '新增迭代版本' })).not.toBeInTheDocument();
+    expect(within(versionRow).getByRole('button', { name: /总览/ })).toBeInTheDocument();
+    expect(within(versionRow).getByRole('button', { name: /查看需求/ })).toBeInTheDocument();
+    expect(within(versionRow).queryByRole('button', { name: /编辑/ })).not.toBeInTheDocument();
+    expect(within(versionRow).queryByRole('button', { name: /推进状态/ })).not.toBeInTheDocument();
+    expect(within(versionRow).queryByRole('button', { name: /代码分支/ })).not.toBeInTheDocument();
+    expect(within(versionRow).queryByRole('button', { name: /归集需求/ })).not.toBeInTheDocument();
+    expect(within(versionRow).queryByRole('button', { name: /删除/ })).not.toBeInTheDocument();
   });
 });

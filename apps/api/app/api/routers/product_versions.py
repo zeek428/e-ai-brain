@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
-from app.api.deps import CurrentUser, api_error, require_permissions, store
+from app.api.deps import CurrentUser, api_error, require_permissions, require_any_permission_or_roles, store
 from app.core.listing import list_payload
 from app.core.trace import envelope, get_trace_id
 from app.services.product_config_context import (
@@ -43,6 +43,9 @@ from app.services.version_status import (
 router = APIRouter(tags=["product_versions"])
 PRODUCT_READ_PERMISSION = "product.read"
 PRODUCT_MANAGE_PERMISSION = "product.manage"
+# 迭代版本维护：产品负责人（产品成员职责里展示为「产品经理」）与研发负责人可以创建/维护，
+# 测试负责人只能读版本与归集需求，不做版本生命周期维护。
+VERSION_MANAGE_ROLES = {"product_owner", "rd_owner"}
 
 BRANCH_CONFIG_STATUSES = {
     "not_created",
@@ -275,7 +278,7 @@ def create_product_version_branch_config(
     payload: ProductVersionBranchConfigRequest,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     current_store = product_config_record_write_store(store(request))
     version = get_product_version_record(current_store, version_id)
     if version is None:
@@ -341,7 +344,7 @@ def patch_product_version_branch_config(
     payload: ProductVersionBranchConfigPatchRequest,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     current_store = product_config_record_write_store(store(request))
     branch_config = get_product_version_branch_config_record(current_store, branch_config_id)
     if branch_config is None:
@@ -379,7 +382,7 @@ def delete_product_version_branch_config(
     request: Request,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     current_store = product_config_record_write_store(store(request))
     branch_config = get_product_version_branch_config_record(current_store, branch_config_id)
     if branch_config is None:
@@ -408,7 +411,7 @@ def create_product_version(
     payload: ProductVersionRequest,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     _ensure_product_scope(user, product_id)
     current_store = product_config_record_write_store(store(request))
     if get_product_record(current_store, product_id) is None:
@@ -468,7 +471,7 @@ def advance_product_version_status(
     payload: ProductVersionAdvanceStatusRequest,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     current_store = product_config_write_store(store(request))
     version = get_product_version_record(current_store, version_id)
     if version is None:
@@ -587,7 +590,7 @@ def patch_product_version(
     payload: ProductVersionPatchRequest,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     current_store = product_config_record_write_store(store(request))
     version = get_product_version_record(current_store, version_id)
     if version is None:
@@ -647,7 +650,7 @@ def delete_product_version(
     request: Request,
     user: dict[str, Any] = CurrentUser,
 ) -> dict[str, Any]:
-    require_permissions(user, {PRODUCT_MANAGE_PERMISSION})
+    require_any_permission_or_roles(user, {PRODUCT_MANAGE_PERMISSION}, VERSION_MANAGE_ROLES)
     current_store = product_config_record_write_store(store(request))
     version = get_product_version_record(current_store, version_id)
     if version is None:

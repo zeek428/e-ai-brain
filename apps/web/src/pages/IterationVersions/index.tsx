@@ -56,6 +56,7 @@ import {
   fetchProductVersionDashboard,
   fetchProductVersionBranchConfigs,
   fullChainSubjectHref,
+  type CurrentUserResponse,
   type ProductVersionDashboard,
   type ProductVersionAdvanceStatusResult,
   type ProductVersionBranchConfigMutationPayload,
@@ -70,6 +71,8 @@ import {
 } from '../../services/rdCollaborationClient';
 import { formatMutationError, trimText } from '../../utils/managementCrud';
 import { navigateTo } from '../../utils/navigation';
+import { getStoredCurrentUser } from '../../services/authClient';
+import { hasVersionManageAccess } from './iterationVersionPageHelpers';
 import { VersionDashboardModal } from './components/VersionDashboardModal';
 import { RequirementGroupingPanel } from './RequirementGroupingPanel';
 
@@ -238,6 +241,8 @@ function readIterationVersionDeepLinkParams() {
 }
 
 export default function IterationVersionsPage() {
+  const [currentUser] = useState<CurrentUserResponse | undefined>(() => getStoredCurrentUser());
+  const canManageVersions = useMemo(() => hasVersionManageAccess(currentUser), [currentUser]);
   const deepLinkParams = useMemo(
     () => readIterationVersionDeepLinkParams(),
     [],
@@ -912,70 +917,58 @@ export default function IterationVersionsPage() {
         width: 560,
         render: (_, row) => (
           <Space size={4}>
-            <Button
-              icon={<DashboardOutlined />}
-              onClick={() => void openDashboardModal(row)}
-              type="link"
-            >
+            <Button icon={<DashboardOutlined />} onClick={() => void openDashboardModal(row)} type="link">
               总览
             </Button>
-            <Button
-              icon={<EditOutlined />}
-              onClick={() => openEditModal(row)}
-              type="link"
-            >
-              编辑
-            </Button>
-            <Button
-              icon={<EyeOutlined />}
-              onClick={() => setViewingVersion(row)}
-              type="link"
-            >
+            {canManageVersions ? (
+              <Button icon={<EditOutlined />} onClick={() => openEditModal(row)} type="link">
+                编辑
+              </Button>
+            ) : null}
+            <Button icon={<EyeOutlined />} onClick={() => setViewingVersion(row)} type="link">
               查看需求
             </Button>
-            <Button
-              href={fullChainSubjectHref('product_version', row.id)}
-              type="link"
-            >
+            <Button href={fullChainSubjectHref('product_version', row.id)} type="link">
               全链路
             </Button>
-            <Button
-              disabled={!versionStatusAdvanceTargets[row.status]}
-              icon={<ArrowRightOutlined />}
-              onClick={() => openAdvanceModal(row)}
-              type="link"
-            >
-              推进状态
-            </Button>
-            <Button
-              icon={<CodeOutlined />}
-              onClick={() => openBranchConfigModal(row)}
-              type="link"
-            >
-              代码分支
-            </Button>
-            <Button
-              disabled={!collectableVersionStatuses.has(row.status)}
-              icon={<CalendarOutlined />}
-              onClick={() => openCollectModal(row)}
-              type="link"
-            >
-              归集需求
-            </Button>
-            <Popconfirm
-              okText="删除"
-              onConfirm={() => handleDelete(row)}
-              title={`删除版本 ${row.code}？`}
-            >
-              <Button danger icon={<DeleteOutlined />} type="link">
-                删除
+            {canManageVersions ? (
+              <Button
+                disabled={!versionStatusAdvanceTargets[row.status]}
+                icon={<ArrowRightOutlined />}
+                onClick={() => openAdvanceModal(row)}
+                type="link"
+              >
+                推进状态
               </Button>
-            </Popconfirm>
+            ) : null}
+            {canManageVersions ? (
+              <Button icon={<CodeOutlined />} onClick={() => openBranchConfigModal(row)} type="link">
+                代码分支
+              </Button>
+            ) : null}
+            {canManageVersions ? (
+              <Button
+                disabled={!collectableVersionStatuses.has(row.status)}
+                icon={<CalendarOutlined />}
+                onClick={() => openCollectModal(row)}
+                type="link"
+              >
+                归集需求
+              </Button>
+            ) : null}
+            {canManageVersions ? (
+              <Popconfirm okText="删除" onConfirm={() => handleDelete(row)} title={`删除版本 ${row.code}？`}>
+                <Button danger icon={<DeleteOutlined />} type="link">
+                  删除
+                </Button>
+              </Popconfirm>
+            ) : null}
           </Space>
         ),
       },
     ],
     [
+      canManageVersions,
       handleDelete,
       openAdvanceModal,
       openBranchConfigModal,
@@ -1007,9 +1000,9 @@ export default function IterationVersionsPage() {
         notice={formatRemoteRowsError(
           listState.error ?? productError ?? requirementError,
         )}
-        onPrimaryAction={openCreateModal}
+        onPrimaryAction={canManageVersions ? openCreateModal : undefined}
         onReload={() => void reload()}
-        primaryAction="新增迭代版本"
+        primaryAction={canManageVersions ? '新增迭代版本' : undefined}
         remote={{
           onChange: setListQuery,
           page: listState.page,
