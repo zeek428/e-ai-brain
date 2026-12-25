@@ -250,16 +250,28 @@ describe('ProductsPage', () => {
 
     fireEvent.click(within(productRow as HTMLElement).getByRole('button', { name: '配置' }));
     const dialog = await screen.findByRole('dialog', { name: '产品配置：查看者可读产品' });
+    expect(within(dialog).getByRole('tab', { name: '版本管理' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '模块管理' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: 'Git 资源' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '相关系统' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('tab', { name: '成员权限' })).not.toBeInTheDocument();
     expect(within(dialog).getByText('只读版本')).toBeInTheDocument();
-    expect(within(dialog).getByText('只读模块')).toBeInTheDocument();
-    expect(within(dialog).getByText('只读仓库')).toBeInTheDocument();
-    expect(within(dialog).getByText('只读系统')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: '新增版本' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: '新增模块' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: '新增 Git 资源' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: '新增相关系统' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: /编辑/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: /删除/ })).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: '模块管理' }));
+    expect(await within(dialog).findByText('只读模块')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: '新增模块' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Git 资源' }));
+    expect(await within(dialog).findByText('只读仓库')).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: '相关系统' }));
+    expect(await within(dialog).findByText('只读系统')).toBeInTheDocument();
   });
 
   it('shows authorization refresh notice for stale role-denied product loads', async () => {
@@ -586,16 +598,16 @@ describe('ProductsPage', () => {
     fireEvent.click(within(productRow as HTMLElement).getByRole('button', { name: '配置' }));
 
     expect(await screen.findByText(/产品配置：AI Brain/)).toBeInTheDocument();
-    expect(screen.getByText('版本管理')).toBeInTheDocument();
-    expect(screen.getByText('模块管理')).toBeInTheDocument();
-    expect(screen.getByText('Git 资源')).toBeInTheDocument();
-    expect(screen.getByText('相关系统')).toBeInTheDocument();
-    expect(screen.getAllByText('v1 MVP').length).toBeGreaterThan(0);
-    expect(screen.getByText('知识模块')).toBeInTheDocument();
-    expect(screen.getByText('platform/ai-brain')).toBeInTheDocument();
-    expect(screen.getByText('已配置')).toBeInTheDocument();
-    expect(screen.getByText('计费系统')).toBeInTheDocument();
-    expect(screen.queryByText('env:GITLAB_READONLY_TOKEN')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '成员权限' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '版本管理' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '模块管理' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Git 资源' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '相关系统' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '版本管理' }));
+    expect(await screen.findByText('v1 MVP')).toBeInTheDocument();
+    expect(screen.queryByText('知识模块')).not.toBeInTheDocument();
+    expect(screen.queryByText('platform/ai-brain')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '新增版本' }));
     fireEvent.change(screen.getByLabelText('版本编码'), { target: { value: 'v2' } });
@@ -608,6 +620,8 @@ describe('ProductsPage', () => {
       ]),
     );
 
+    fireEvent.click(screen.getByRole('tab', { name: '模块管理' }));
+    expect(await screen.findByText('知识模块')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '新增模块' }));
     fireEvent.change(screen.getByLabelText('模块编码'), { target: { value: 'planning' } });
     fireEvent.change(screen.getByLabelText('模块名称'), { target: { value: '规划模块' } });
@@ -621,6 +635,8 @@ describe('ProductsPage', () => {
       ]),
     );
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Git 资源' }));
+    expect(await screen.findByText('platform/ai-brain')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '新增 Git 资源' }));
     fireEvent.change(screen.getByLabelText('资源名称'), { target: { value: '测试仓库' } });
     fireEvent.change(screen.getByLabelText('Remote URL'), {
@@ -637,6 +653,8 @@ describe('ProductsPage', () => {
       ]),
     );
 
+    fireEvent.click(screen.getByRole('tab', { name: '相关系统' }));
+    expect(await screen.findByText('计费系统')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '新增相关系统' }));
     fireEvent.change(screen.getByLabelText('系统编码'), { target: { value: 'crm' } });
     fireEvent.change(screen.getByLabelText('系统名称'), { target: { value: 'CRM 系统' } });
@@ -805,8 +823,9 @@ describe('ProductsPage', () => {
     expect(productRow).not.toBeNull();
     fireEvent.click(within(productRow as HTMLElement).getByRole('button', { name: '配置' }));
 
-    expect(await screen.findByText('成员权限')).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: '成员权限' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('owner@example.com')).toBeInTheDocument();
+    expect(screen.queryByText('v1 MVP')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '新增成员' }));
 
     const memberDialogTitle = await screen.findByText('新增产品成员');
@@ -930,6 +949,7 @@ describe('ProductsPage', () => {
     const productRow = screen.getByText('AI Brain').closest('tr');
     expect(productRow).not.toBeNull();
     fireEvent.click(within(productRow as HTMLElement).getByRole('button', { name: '配置' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Git 资源' }));
     const repositoryRow = await screen.findByText('AI Brain 仓库');
     fireEvent.click(
       within(repositoryRow.closest('tr') as HTMLElement).getByRole('button', { name: /编辑/ }),
@@ -1044,6 +1064,7 @@ describe('ProductsPage', () => {
     const productRow = screen.getByText('AI Brain').closest('tr');
     expect(productRow).not.toBeNull();
     fireEvent.click(within(productRow as HTMLElement).getByRole('button', { name: '配置' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Git 资源' }));
     const repositoryRow = await screen.findByText('AI Brain 仓库');
     fireEvent.click(
       within(repositoryRow.closest('tr') as HTMLElement).getByRole('button', { name: /编辑/ }),

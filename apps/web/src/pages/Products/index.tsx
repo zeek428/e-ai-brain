@@ -7,7 +7,7 @@ import {
 } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button, Form, Input, Modal, Popconfirm, Select, Space, Steps, Tag, Typography, message } from 'antd';
+import { Button, Form, Input, Modal, Popconfirm, Select, Space, Steps, Tabs, Tag, Typography, message } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DateStringPicker } from '../../components/DateStringPicker';
@@ -108,6 +108,7 @@ export default function ProductsPage() {
   const [memberRevision, setMemberRevision] = useState('');
   const [memberRoleOptions, setMemberRoleOptions] = useState<ProductMemberRoleOption[]>([]);
   const [resourceEditor, setResourceEditor] = useState<ProductResourceEditor>();
+  const [activeConfigTab, setActiveConfigTab] = useState<string>('members');
   const [handledProductConfigDeepLink, setHandledProductConfigDeepLink] = useState<string>();
   const [currentUser, setCurrentUser] = useState<CurrentUserResponse | undefined>(() => getStoredCurrentUser());
   const canManageProducts = useMemo(
@@ -116,6 +117,7 @@ export default function ProductsPage() {
   );
   const canReadMembers = useMemo(() => canReadProductMembers(currentUser), [currentUser]);
   const canManageMembers = useMemo(() => canManageProductMembers(currentUser), [currentUser]);
+  const defaultConfigTab = canReadMembers ? 'members' : 'versions';
   const productConfigDeepLink = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const productId = params.get('product_id')?.trim();
@@ -310,12 +312,14 @@ export default function ProductsPage() {
 
   const openConfigModal = useCallback((row: ProductRecord) => {
     void loadOwnerCandidates();
+    setActiveConfigTab(canReadMembers ? 'members' : 'versions');
     setConfigProduct(row);
     void loadProductResources(row.id);
-  }, [loadOwnerCandidates, loadProductResources]);
+  }, [canReadMembers, loadOwnerCandidates, loadProductResources]);
 
   const closeConfigModal = useCallback(() => {
     setConfigProduct(null);
+    setActiveConfigTab(defaultConfigTab);
     setVersionRows([]);
     setModuleRows([]);
     setRelatedSystemRows([]);
@@ -323,7 +327,7 @@ export default function ProductsPage() {
     setMemberRows([]);
     setMemberCandidates([]);
     setIsMemberModalOpen(false);
-  }, []);
+  }, [defaultConfigTab]);
 
   const handleSave = async () => {
     if (!canManageProducts) {
@@ -446,6 +450,21 @@ export default function ProductsPage() {
       }
       setHandledProductConfigDeepLink(productConfigDeepLink.key);
       openConfigModal(product);
+      const deepLinkTabKey
+        = productConfigDeepLink.resource === 'repository'
+          ? 'repositories'
+          : productConfigDeepLink.resource === 'version'
+            ? 'versions'
+            : productConfigDeepLink.resource === 'module'
+              ? 'modules'
+              : productConfigDeepLink.resource === 'relatedSystem'
+                ? 'relatedSystems'
+                : productConfigDeepLink.resource === 'member'
+                  ? 'members'
+                  : undefined;
+      if (deepLinkTabKey) {
+        setActiveConfigTab(deepLinkTabKey);
+      }
       if (
         productConfigDeepLink.resource === 'repository'
         && productConfigDeepLink.action === 'create'
@@ -1218,130 +1237,166 @@ export default function ProductsPage() {
         title={configProduct ? `产品配置：${configProduct.name}` : '产品配置'}
         width={1080}
       >
-        <Space orientation="vertical" size={20} style={{ width: '100%' }}>
-          <ProTable<ProductVersionRecord>
-            columns={versionColumns}
-            dataSource={versionRows}
-            headerTitle="版本管理"
-            loading={configLoading}
-            options={false}
-            pagination={false}
-            rowKey="id"
-            search={false}
-            toolBarRender={() =>
-              canManageProducts
-                ? [
-                    <Button
-                      aria-label="新增版本"
-                      icon={<PlusOutlined />}
-                      key="add-version"
-                      onClick={() => openResourceEditor('version')}
-                    >
-                      新增版本
-                    </Button>,
-                  ]
-                : []
-            }
-          />
-          <ProTable<ProductModuleRecord>
-            columns={moduleColumns}
-            dataSource={moduleRows}
-            headerTitle="模块管理"
-            loading={configLoading}
-            options={false}
-            pagination={false}
-            rowKey="id"
-            search={false}
-            toolBarRender={() =>
-              canManageProducts
-                ? [
-                    <Button
-                      aria-label="新增模块"
-                      icon={<PlusOutlined />}
-                      key="add-module"
-                      onClick={() => openResourceEditor('module')}
-                    >
-                      新增模块
-                    </Button>,
-                  ]
-                : []
-            }
-          />
-          <ProTable<ProductGitRepositoryRecord>
-            columns={repositoryColumns}
-            dataSource={repositoryRows}
-            headerTitle="Git 资源"
-            loading={configLoading}
-            options={false}
-            pagination={false}
-            rowKey="id"
-            search={false}
-            toolBarRender={() =>
-              canManageProducts
-                ? [
-                    <Button
-                      aria-label="新增 Git 资源"
-                      icon={<PlusOutlined />}
-                      key="add-repository"
-                      onClick={() => openResourceEditor('repository')}
-                    >
-                      新增 Git 资源
-                    </Button>,
-                  ]
-                : []
-            }
-          />
-          <ProTable<ProductRelatedSystemRecord>
-            columns={relatedSystemColumns}
-            dataSource={relatedSystemRows}
-            headerTitle="相关系统"
-            loading={configLoading}
-            options={false}
-            pagination={false}
-            rowKey="id"
-            search={false}
-            toolBarRender={() =>
-              canManageProducts
-                ? [
-                    <Button
-                      aria-label="新增相关系统"
-                      icon={<PlusOutlined />}
-                      key="add-related-system"
-                      onClick={() => openResourceEditor('relatedSystem')}
-                    >
-                      新增相关系统
-                    </Button>,
-                  ]
-                : []
-            }
-          />
-          {canReadMembers ? (
-            <ProTable<ProductMemberRecord>
-              columns={memberColumns}
-              dataSource={memberRows}
-              headerTitle="成员权限"
-              loading={configLoading}
-              options={false}
-              pagination={false}
-              rowKey="id"
-              search={false}
-              toolBarRender={() =>
-                canManageMembers
-                  ? [
-                      <Button
-                        aria-label="新增成员"
-                        icon={<PlusOutlined />}
-                        key="add-product-member"
-                        onClick={openMemberModal}
-                      >
-                        新增成员
-                      </Button>,
-                    ]
-                  : []
-              }
-            />
-          ) : null}
-        </Space>
+        <Tabs
+          activeKey={activeConfigTab}
+          items={[
+            ...(canReadMembers
+              ? [
+                  {
+                    children: (
+                      <ProTable<ProductMemberRecord>
+                        columns={memberColumns}
+                        dataSource={memberRows}
+                        headerTitle="成员权限"
+                        loading={configLoading}
+                        options={false}
+                        pagination={false}
+                        rowKey="id"
+                        search={false}
+                        toolBarRender={() =>
+                          canManageMembers
+                            ? [
+                                <Button
+                                  aria-label="新增成员"
+                                  icon={<PlusOutlined />}
+                                  key="add-product-member"
+                                  onClick={openMemberModal}
+                                >
+                                  新增成员
+                                </Button>,
+                              ]
+                            : []
+                        }
+                      />
+                    ),
+                    key: 'members',
+                    label: '成员权限',
+                  },
+                ]
+              : []),
+            {
+              children: (
+                <ProTable<ProductVersionRecord>
+                  columns={versionColumns}
+                  dataSource={versionRows}
+                  headerTitle="版本管理"
+                  loading={configLoading}
+                  options={false}
+                  pagination={false}
+                  rowKey="id"
+                  search={false}
+                  toolBarRender={() =>
+                    canManageProducts
+                      ? [
+                          <Button
+                            aria-label="新增版本"
+                            icon={<PlusOutlined />}
+                            key="add-version"
+                            onClick={() => openResourceEditor('version')}
+                          >
+                            新增版本
+                          </Button>,
+                        ]
+                      : []
+                  }
+                />
+              ),
+              key: 'versions',
+              label: '版本管理',
+            },
+            {
+              children: (
+                <ProTable<ProductModuleRecord>
+                  columns={moduleColumns}
+                  dataSource={moduleRows}
+                  headerTitle="模块管理"
+                  loading={configLoading}
+                  options={false}
+                  pagination={false}
+                  rowKey="id"
+                  search={false}
+                  toolBarRender={() =>
+                    canManageProducts
+                      ? [
+                          <Button
+                            aria-label="新增模块"
+                            icon={<PlusOutlined />}
+                            key="add-module"
+                            onClick={() => openResourceEditor('module')}
+                          >
+                            新增模块
+                          </Button>,
+                        ]
+                      : []
+                  }
+                />
+              ),
+              key: 'modules',
+              label: '模块管理',
+            },
+            {
+              children: (
+                <ProTable<ProductGitRepositoryRecord>
+                  columns={repositoryColumns}
+                  dataSource={repositoryRows}
+                  headerTitle="Git 资源"
+                  loading={configLoading}
+                  options={false}
+                  pagination={false}
+                  rowKey="id"
+                  search={false}
+                  toolBarRender={() =>
+                    canManageProducts
+                      ? [
+                          <Button
+                            aria-label="新增 Git 资源"
+                            icon={<PlusOutlined />}
+                            key="add-repository"
+                            onClick={() => openResourceEditor('repository')}
+                          >
+                            新增 Git 资源
+                          </Button>,
+                        ]
+                      : []
+                  }
+                />
+              ),
+              key: 'repositories',
+              label: 'Git 资源',
+            },
+            {
+              children: (
+                <ProTable<ProductRelatedSystemRecord>
+                  columns={relatedSystemColumns}
+                  dataSource={relatedSystemRows}
+                  headerTitle="相关系统"
+                  loading={configLoading}
+                  options={false}
+                  pagination={false}
+                  rowKey="id"
+                  search={false}
+                  toolBarRender={() =>
+                    canManageProducts
+                      ? [
+                          <Button
+                            aria-label="新增相关系统"
+                            icon={<PlusOutlined />}
+                            key="add-related-system"
+                            onClick={() => openResourceEditor('relatedSystem')}
+                          >
+                            新增相关系统
+                          </Button>,
+                        ]
+                      : []
+                  }
+                />
+              ),
+              key: 'relatedSystems',
+              label: '相关系统',
+            },
+          ]}
+          onChange={setActiveConfigTab}
+        />
       </Modal>
       <Modal
         cancelText="取消"
